@@ -162,7 +162,7 @@ function toast(m){const t=document.getElementById("toast");t.textContent=m;t.sty
 
 /* ---------- storage ---------- */
 let mem=null;
-function blank(){return{v:1,biz:null,people:[],advisers:[],listing:null,parties:[],items:[],invoices:[],bills:[],receipts:[],payments:[],expenses:[],accounts:[{id:"cash",name:"Cash in hand",type:"cash",opening:0}],bankLines:[],rules:defaultRules(),filings:[],quotes:[],itr:{otherIncome:0,deductions:0,advance:[]},seq:{inv:0,rcpt:0,pay:0,exp:0,qt:0,pf:0}};}
+function blank(){return{v:1,biz:null,people:[],advisers:[],listing:null,parties:[],items:[],invoices:[],bills:[],receipts:[],payments:[],expenses:[],accounts:[{id:"cash",name:"Cash in hand",type:"cash",opening:0}],bankLines:[],rules:defaultRules(),filings:[],quotes:[],notes:[],journals:[],coa:[],lockDate:"",itr:{otherIncome:0,deductions:0,advance:[]},seq:{inv:0,rcpt:0,pay:0,exp:0,qt:0,pf:0,cn:0,sdn:0,pdn:0,jv:0}};}
 function defaultRules(){return[["FASTAG","Vehicle expenses"],["HPCL","Vehicle expenses"],["IOCL","Vehicle expenses"],["BPCL","Vehicle expenses"],["LIC OF INDIA",PERSONAL],["TORRENT POWER","Electricity"],["AIRTEL","Telephone and internet"],["JIO","Telephone and internet"],["CHGS","Bank charges"],["SALARY","Salaries"]].map(([c,cat])=>({id:uid(),contains:c,category:cat}));}
 /* Several businesses: a small register lists them, and each business's books are kept under their own key.
    The first business keeps the original key, so existing data carries over. */
@@ -233,7 +233,7 @@ function readReg(){try{const r=JSON.parse(lsGet(REG_KEY)||"null");if(r&&r.list&&
 let reg=readReg();
 const dbKey=id=>id==="c1"?KEY:KEY+":"+id;
 function saveReg(){lsSet(REG_KEY,JSON.stringify(reg));}
-function fixDb(d){["quotes","people","advisers"].forEach(k=>{if(!d[k])d[k]=[];});if(d.listing===undefined)d.listing=null;return d;}
+function fixDb(d){["quotes","people","advisers","notes","journals","coa"].forEach(k=>{if(!d[k])d[k]=[];});if(d.listing===undefined)d.listing=null;return d;}
 function load(){try{const s=lsGet(dbKey(reg.current));if(s)return fixDb(JSON.parse(s));}catch(e){}return fixDb(blank());}
 function save(){if(db.__masked)return;const c=reg.list.find(x=>x.id===reg.current);if(c&&db.biz){c.name=db.biz.tradeName||db.biz.name;c.gstin=db.biz.gstin;}saveReg();lsSet(dbKey(reg.current),JSON.stringify(db));}
 let db=load();
@@ -250,34 +250,29 @@ function calc(doc){
   const tax=r2(i+c+s);const charged=doc.rcm?0:tax;const pre=r2(tx+charged);const total=Math.round(pre);
   return{lines,intra,txval:r2(tx),iamt:r2(i),camt:r2(c),samt:r2(s),tax,roundoff:r2(total-pre),total,tds:r2(tx*(+doc.tdsRate||0)/100)};
 }
-function invPaid(inv){return r2(db.receipts.filter(r=>r.invId===inv.id).reduce((a,r)=>a+(+r.amount)+(+r.tds||0),0));}
-function billPaid(b){return r2(db.payments.filter(r=>r.billId===b.id).reduce((a,r)=>a+(+r.amount)+(+r.tds||0),0));}
+function invPaid(inv){return r2(db.receipts.filter(r=>r.invId===inv.id).reduce((a,r)=>a+(+r.amount)+(+r.tds||0),0)+(db.notes||[]).filter(n=>n.docType==="cn"&&n.invId===inv.id).reduce((a,n)=>a+calc(n).total,0)-(db.notes||[]).filter(n=>n.docType==="sdn"&&n.invId===inv.id).reduce((a,n)=>a+calc(n).total,0));}
+function billPaid(b){return r2(db.payments.filter(r=>r.billId===b.id).reduce((a,r)=>a+(+r.amount)+(+r.tds||0),0)+(db.notes||[]).filter(n=>n.docType==="pdn"&&n.billId===b.id).reduce((a,n)=>a+calc(n).total,0));}
 function invStatus(inv){const t=calc(inv).total,p=invPaid(inv);if(p<=0.5)return inv.due&&inv.due<today()?"Overdue":"Unpaid";if(p>=t-0.5)return"Paid";return"Part paid";}
 function billStatus(b){const t=calc(b).total,p=billPaid(b);if(p<=0.5)return"Unpaid";if(p>=t-0.5)return"Paid";return"Part paid";}
 const statusChip=s=>`<span class="chip ${s==="Paid"?"c-ok":s==="Part paid"?"c-info":s==="Overdue"?"c-bad":"c-warn"}">${s}</span>`;
 function partyBalance(p){
   const inv=db.invoices.filter(x=>x.partyId===p.id).reduce((a,x)=>a+calc(x).total,0)-db.receipts.filter(x=>x.partyId===p.id).reduce((a,x)=>a+(+x.amount)+(+x.tds||0),0);
   const bill=db.bills.filter(x=>x.partyId===p.id).reduce((a,x)=>a+calc(x).total,0)-db.payments.filter(x=>x.partyId===p.id).reduce((a,x)=>a+(+x.amount)+(+x.tds||0),0);
-  return r2(inv-bill+(+p.opening||0));
+  const nt=t=>(db.notes||[]).filter(n=>n.docType===t&&n.partyId===p.id).reduce((a,n)=>a+calc(n).total,0);
+  const jv=(db.journals||[]).reduce((a,j)=>a+j.lines.filter(l=>l.acc==="party:"+p.id).reduce((x,l)=>x+(+l.dr||0)-(+l.cr||0),0),0);
+  return r2(inv-bill+nt("sdn")-nt("cn")+nt("pdn")+jv+(+p.opening||0));
 }
 function accountBalance(acc){
   let b=+acc.opening||0;
   db.receipts.filter(r=>r.accountId===acc.id).forEach(r=>b+=+r.amount);
   db.payments.filter(r=>r.accountId===acc.id).forEach(r=>b-=+r.amount);
   db.expenses.filter(e=>e.accountId===acc.id).forEach(e=>b-=expTotal(e));
+  (db.journals||[]).forEach(j=>j.lines.forEach(l=>{if(l.acc==="acc:"+acc.id)b+=(+l.dr||0)-(+l.cr||0);}));
   return r2(b);
 }
 const expTax=e=>r2((+e.amount)*(+e.gst||0)/100);
 const expTotal=e=>r2((+e.amount)+expTax(e));
-function nextNo(kind){db.seq[kind]=(db.seq[kind]||0)+1;const p={inv:db.biz.prefix||"INV",rcpt:"RCPT",pay:"PAY",exp:"EXP",qt:"QT",pf:"PF"}[kind];return `${p}/${fyLabel()}/${String(db.seq[kind]).padStart(3,"0")}`;}
-function pnl(from,to){
-  const inr=d=>d>=from&&d<=to;
-  const sales=db.invoices.filter(x=>inr(x.date)).reduce((a,x)=>a+calc(x).txval,0);
-  const purch=db.bills.filter(x=>inr(x.date)&&!x.capital).reduce((a,x)=>a+calc(x).txval,0);
-  const cats={};db.expenses.filter(e=>inr(e.date)&&e.category!==PERSONAL).forEach(e=>{const v=(+e.amount)+(e.itc?0:expTax(e));cats[e.category]=(cats[e.category]||0)+v;});
-  const exp=Object.values(cats).reduce((a,v)=>a+v,0);
-  return{sales:r2(sales),purch:r2(purch),cats,exp:r2(exp),net:r2(sales-purch-exp)};
-}
+function nextNo(kind){db.seq[kind]=(db.seq[kind]||0)+1;const p={inv:db.biz.prefix||"INV",rcpt:"RCPT",pay:"PAY",exp:"EXP",qt:"QT",pf:"PF",cn:"CN",sdn:"DN",pdn:"PDN"}[kind];return `${p}/${fyLabel()}/${String(db.seq[kind]).padStart(3,"0")}`;}
 
 /* ---------- GST returns ---------- */
 function gstr1(month){
@@ -301,19 +296,31 @@ function gstr1(month){
   const json={gstin:db.biz.gstin,fp:m+y,hash:"hash"};
   if(Object.keys(b2b).length)json.b2b=Object.values(b2b);
   if(Object.keys(b2cl).length)json.b2cl=Object.values(b2cl);
+  const nts=(db.notes||[]).filter(n=>n.docType!=="pdn"&&mkey(n.date)===month);const cdnr={},cdnur=[];
+  nts.forEach(n=>{const p=party(n.partyId),k=calc(n),m=n.docType==="cn"?-1:1;const byRate={};k.lines.forEach(l=>{const r=byRate[l.gst]||(byRate[l.gst]={rt:+l.gst,txval:0,iamt:0,camt:0,samt:0});r.txval+=l.txval;r.iamt+=l.iamt;r.camt+=l.camt;r.samt+=l.samt;});
+    const itms=Object.values(byRate).map((r,ix)=>({num:ix+1,itm_det:{rt:r.rt,txval:r2(r.txval),iamt:r2(r.iamt),camt:r2(r.camt),samt:r2(r.samt),csamt:0}}));
+    const nt={ntty:NOTE_KINDS[n.docType].ntty,nt_num:n.no,nt_dt:gstDate(n.date),pos:n.pos,rchrg:"N",inv_typ:"R",val:k.total,itms};
+    if(p.gstin)(cdnr[p.gstin]||(cdnr[p.gstin]={ctin:p.gstin,nt:[]})).nt.push(nt);
+    else if(!k.intra&&k.total>B2CL_LIMIT)cdnur.push({typ:"B2CL",ntty:nt.ntty,nt_num:nt.nt_num,nt_dt:nt.nt_dt,pos:nt.pos,val:nt.val,itms});
+    else Object.values(byRate).forEach(r=>{const key=n.pos+"|"+r.rt;const o=b2cs[key]||(b2cs[key]={sply_ty:k.intra?"INTRA":"INTER",pos:n.pos,typ:"OE",rt:r.rt,txval:0,iamt:0,camt:0,samt:0,csamt:0});o.txval+=m*r.txval;o.iamt+=m*r.iamt;o.camt+=m*r.camt;o.samt+=m*r.samt;});
+    const H=p.gstin?hB:hC;k.lines.forEach(l=>{const svc=String(l.hsn||"").startsWith("99");const key=l.hsn+"|"+l.gst+"|"+(l.uqc||"OTH");const o=H[key]||(H[key]={hsn_sc:String(l.hsn||""),desc:(l.desc||"").slice(0,30).trim(),uqc:svc?"NA":(l.uqc||"OTH"),qty:0,rt:+l.gst,txval:0,iamt:0,camt:0,samt:0,csamt:0});if(!svc)o.qty+=m*(+l.qty||0);o.txval+=m*l.txval;o.iamt+=m*l.iamt;o.camt+=m*l.camt;o.samt+=m*l.samt;});});
   if(Object.keys(b2cs).length)json.b2cs=Object.values(b2cs).map(fix);
+  if(Object.keys(cdnr).length)json.cdnr=Object.values(cdnr);
+  if(cdnur.length)json.cdnur=cdnur;
   json.hsn={hsn_b2b:hsnArr(hB),hsn_b2c:hsnArr(hC)};
-  json.doc_issue={doc_det:invs.length?[{doc_num:1,docs:[{num:1,from:invs[0].no,to:invs[invs.length-1].no,totnum:invs.length,cancel:0,net_issue:invs.length}]}]:[]};
+  const dd=(num,list)=>{list=[...list].sort((a,b)=>a.no.localeCompare(b.no));return list.length?[{doc_num:num,docs:[{num:1,from:list[0].no,to:list[list.length-1].no,totnum:list.length,cancel:0,net_issue:list.length}]}]:[];};
+  json.doc_issue={doc_det:[...dd(1,invs),...dd(4,nts.filter(n=>n.docType==="sdn")),...dd(5,nts.filter(n=>n.docType==="cn"))]};
   const sum=(arr,f)=>r2(arr.reduce((a,x)=>a+f(x),0));
   const sec=list=>({n:list.length,tx:sum(list,x=>calc(x).txval),tax:sum(list,x=>calc(x).tax),val:sum(list,x=>calc(x).total)});
   const isB=x=>!!party(x.partyId).gstin, isL=x=>!isB(x)&&!calc(x).intra&&calc(x).total>B2CL_LIMIT;
-  return{json,invs,summary:{b2b:sec(invs.filter(isB)),b2cl:sec(invs.filter(isL)),b2cs:sec(invs.filter(x=>!isB(x)&&!isL(x))),all:sec(invs)},hsnB:hsnArr(hB),hsnC:hsnArr(hC)};
+  return{json,invs,notes:nts,summary:{b2b:sec(invs.filter(isB)),b2cl:sec(invs.filter(isL)),b2cs:sec(invs.filter(x=>!isB(x)&&!isL(x))),all:sec(invs),cdn:sec(nts)},hsnB:hsnArr(hB),hsnC:hsnArr(hC)};
 }
 function gstr3b(month){
   const L={i:0,c:0,s:0},RC={i:0,c:0,s:0},C={i:0,c:0,s:0};let outTx=0,rcmTx=0;
   db.invoices.filter(x=>mkey(x.date)===month).forEach(x=>{const k=calc(x);outTx+=k.txval;L.i+=k.iamt;L.c+=k.camt;L.s+=k.samt;});
   db.bills.filter(x=>mkey(x.date)===month).forEach(x=>{const k=calc(x);if(x.rcm){rcmTx+=k.txval;RC.i+=k.iamt;RC.c+=k.camt;RC.s+=k.samt;}if(x.itc!==false){C.i+=k.iamt;C.c+=k.camt;C.s+=k.samt;}});
   db.expenses.filter(e=>mkey(e.date)===month&&e.itc).forEach(e=>{const t=expTax(e);C.c+=r2(t/2);C.s+=r2(t-r2(t/2));});
+  (db.notes||[]).filter(n=>mkey(n.date)===month).forEach(n=>{const k=calc(n);if(n.docType==="pdn"){if(n.itc!==false){C.i-=k.iamt;C.c-=k.camt;C.s-=k.samt;}return;}const m=n.docType==="cn"?-1:1;outTx+=m*k.txval;L.i+=m*k.iamt;L.c+=m*k.camt;L.s+=m*k.samt;});
   Object.keys(L).forEach(k=>{L[k]=r2(L[k]);RC[k]=r2(RC[k]);C[k]=r2(C[k]);});
   // set-off order: IGST credit -> IGST, CGST, SGST; CGST credit -> CGST, IGST; SGST credit -> SGST, IGST. RCM is paid in cash.
   const liab={...L},cr={...C},used={i:0,c:0,s:0};
@@ -365,6 +372,9 @@ function loadSample(){
   bill(v1,"SDS/1184","2026-12-05",[L(g1,2)]);
   bill(v2,"KFL/77","2026-12-08",[{itemId:"",desc:"Goods transport, Bhuj site",hsn:"9965",uqc:"OTH",qty:1,rate:18000,gst:5,disc:0}],{rcm:true});
   db.expenses.push({id:uid(),no:nextNo("exp"),date:"2026-12-09",category:"Field consumables",amount:3200,gst:18,itc:true,partyId:"",accountId:"cash",notes:"Survey pegs and paint"});
+  db.coa=[{id:"intinc",name:"Interest income",group:"oi"},{id:"dep",name:"Depreciation",group:"iexp"}];
+  {const i2=db.invoices.find(x=>x.partyId===c2.id);if(i2){const ln=JSON.parse(JSON.stringify(i2.lines[0]));ln.qty=1;ln.rate=5000;ln.disc=0;db.seq.cn=1;db.notes.push({id:uid(),docType:"cn",no:"CN/"+fyLabel()+"/001",date:"2026-12-10",partyId:c2.id,pos:i2.pos,lines:[ln],invId:i2.id,againstNo:i2.no,againstDate:i2.date,reason:"Discount after sale",notes:"Agreed discount on survey charges"});}}
+  db.seq.jv=1;db.journals.push({id:uid(),no:"JV/"+fyLabel()+"/001",date:"2026-12-01",narr:"Savings interest credited by HDFC for Nov",lines:[{acc:"acc:hdfc",dr:1250,cr:0},{acc:"c:intinc",dr:0,cr:1250}]});
   save();
 }
 function sampleCsv(){
@@ -412,6 +422,7 @@ function suggest(line){
   return null;
 }
 function postLine(line,s){
+  if(isLocked(line.date)){toast(lockMsg());return;}
   const acc=line.accountId;
   if(s.kind==="invoice")db.receipts.push({id:uid(),no:nextNo("rcpt"),date:line.date,partyId:s.inv.partyId,invId:s.inv.id,amount:line.amount,tds:s.tds||0,accountId:acc,bankLine:line.id});
   else if(s.kind==="advance")db.receipts.push({id:uid(),no:nextNo("rcpt"),date:line.date,partyId:s.partyId,invId:null,amount:line.amount,tds:0,accountId:acc,bankLine:line.id});
@@ -530,7 +541,7 @@ ${st===2?`<div class="card f"><div><label for="g-otp">OTP sent by the GST portal
 
 /* ---------- printable documents and templates ---------- */
 const TEMPLATES=[["classic","Classic"],["modern","Modern band"],["minimal","Minimal"],["bold","Bold"],["grid","Boxed (Tally style)"],["compact","Compact / thermal"]];
-const DOC_TITLE={inv:"TAX INVOICE",quote:"QUOTATION",proforma:"PROFORMA INVOICE",bill:"PURCHASE VOUCHER"};
+const DOC_TITLE={inv:"TAX INVOICE",quote:"QUOTATION",proforma:"PROFORMA INVOICE",bill:"PURCHASE VOUCHER",cn:"CREDIT NOTE",sdn:"DEBIT NOTE",pdn:"DEBIT NOTE"};
 const siteUrl=u=>{u=(u||"").trim();if(!u)return"";if(!/^https?:\/\//i.test(u))u="https://"+u;return /^https?:\/\/[^\s"'<>]+$/i.test(u)?u:"";};
 const siteLabel=u=>(u||"").replace(/^https?:\/\//i,"").replace(/\/$/,"");
 function renderDoc(d,type,tplOverride){
@@ -544,7 +555,7 @@ function renderDoc(d,type,tplOverride){
   const contact=[b.phone,b.email].filter(Boolean).map(h).join(" · ");
   const bizLines=`<div style="font-weight:700;font-size:${small?15:17}px">${h(b.name)}</div><div>${h(b.address||"")}</div><div>GSTIN ${h(b.gstin)}${b.pan?" · PAN "+h(b.pan):""}</div>${contact?`<div>${contact}</div>`:""}${webLink?`<div>${webLink}</div>`:""}`;
   const dateLbl=type==="quote"?"Valid till":type==="proforma"?"Valid till":"Due";
-  const meta=`<div><b>${h(d.no)}</b></div><div>Date ${fmtDate(d.date)}</div>${d.due&&type!=="bill"?`<div>${dateLbl} ${fmtDate(d.due)}</div>`:""}`;
+  const meta=`<div><b>${h(d.no)}</b></div><div>Date ${fmtDate(d.date)}</div>${d.due&&["inv","quote","proforma"].includes(type)?`<div>${dateLbl} ${fmtDate(d.due)}</div>`:""}${d.againstNo?`<div>Against ${type==="pdn"?"bill":"invoice"} ${h(d.againstNo)}${d.againstDate?" dated "+fmtDate(d.againstDate):""}</div>`:""}${d.reason&&isNote(type)?`<div>Reason: ${h(d.reason)}</div>`:""}`;
   const pty=`<div style="font-size:11px;letter-spacing:.05em;color:#6B7280">${type==="bill"?"SUPPLIER":"BILL TO"}</div><div style="font-weight:700">${h(p.name)}</div><div>${h(p.address||p.city||"")}</div>${p.gstin?`<div>GSTIN ${h(p.gstin)}</div>`:""}${siteUrl(p.website)?`<div><a href="${h(siteUrl(p.website))}" target="_blank" rel="noopener" style="color:${ac}">${h(siteLabel(p.website))}</a></div>`:""}`;
   const supply=`<div>Place of supply: ${d.pos} – ${h(STATES[d.pos]||"")}</div>${d.project?`<div>Project: ${h(d.project)}</div>`:""}${d.rcm?"<div>Reverse charge: Yes</div>":""}`;
   const cell=(x,al)=>`<td style="padding:${small?"4px 3px":"8px 8px"};${T.bd};text-align:${al||"left"};vertical-align:top">${x}</td>`;
@@ -569,7 +580,7 @@ function tplThumb(t,on){const ac=db.biz.accent||"#C62828";const bar=(w,c,hh)=>`<
 
 /* ---------- look: theme, dark mode, section colours ---------- */
 const SEC_COL={sales:"#16A34A",purch:"#EA580C",bank:"#0D9488",tax:"#2563EB",masters:"#7C3AED",admin:"#64748B"};
-const ROUTE_SEC={sales:"sales",invoice:"sales",quote:"sales",proforma:"sales",purchases:"purch",bill:"purch",bank:"bank",expenses:"bank",ledgers:"bank",gst:"tax",gstacct:"tax",itr:"tax",parties:"masters",items:"masters",check:"masters",reports:"admin",settings:"admin",profile:"admin",statement:"masters",access:"admin"};
+const ROUTE_SEC={sales:"sales",invoice:"sales",quote:"sales",proforma:"sales",purchases:"purch",bill:"purch",bank:"bank",expenses:"bank",ledgers:"bank",gst:"tax",gstacct:"tax",itr:"tax",parties:"masters",items:"masters",check:"masters",reports:"admin",settings:"admin",profile:"admin",statement:"masters",access:"admin",cn:"sales",sdn:"sales",pdn:"purch",books:"masters"};
 let prefs={mode:"auto",theme:"igri",sections:true};try{Object.assign(prefs,JSON.parse(localStorage.getItem("igri-ams-prefs")||"{}"));}catch(e){}
 const darkMQ=window.matchMedia?matchMedia("(prefers-color-scheme: dark)"):null;
 function applyLook(){const d=document.documentElement;d.dataset.theme=prefs.theme;d.dataset.mode=prefs.mode==="auto"?(darkMQ&&darkMQ.matches?"dark":"light"):prefs.mode;}
@@ -578,9 +589,9 @@ applyLook();if(darkMQ&&darkMQ.addEventListener)darkMQ.addEventListener("change",
 const secColor=r=>prefs.sections&&ROUTE_SEC[r]?SEC_COL[ROUTE_SEC[r]]:"var(--pri)";
 
 /* ---------- navigation ---------- */
-const NAV=[["home","Home"],["dashboard","Dashboard"],["sales","Sales"],["purchases","Purchases"],["bank","Bank Inbox"],["expenses","Expenses"],["parties","Parties"],["items","Items and services"],["ledgers","Ledgers and accounts"],["reports","Reports"],["G","COMPLIANCE"],["gstacct","My GST account"],["gst","GST returns"],["itr","Income tax"],["G","ADMIN"],["profile","Company profile"],["access","Users and access"],["settings","Settings"]];
+const NAV=[["home","Home"],["dashboard","Dashboard"],["sales","Sales"],["purchases","Purchases"],["bank","Bank Inbox"],["expenses","Expenses"],["parties","Parties"],["items","Items and services"],["ledgers","Ledgers and accounts"],["books","Accounting"],["reports","Reports"],["G","COMPLIANCE"],["gstacct","My GST account"],["gst","GST returns"],["itr","Income tax"],["G","ADMIN"],["profile","Company profile"],["access","Users and access"],["settings","Settings"]];
 let route="home",arg=null,ui={salesTab:"All",gstMonth:null,bankAcc:null};
-function go(r,a){if(["invoice","bill","quote","proforma"].includes(r))draft=null;route=r;arg=a??null;location.hash=r+(a?"/"+a:"");render();window.scrollTo(0,0);}
+function go(r,a){if(["invoice","bill","quote","proforma","cn","sdn","pdn"].includes(r))draft=null;route=r;arg=a??null;location.hash=r+(a?"/"+a:"");render();window.scrollTo(0,0);}
 function renderSide(){
   const pending=db.bankLines.filter(b=>b.status==="new").length;
   document.getElementById("side").innerHTML=`<div class="logo"><b>AMS</b><div><div style="color:#fff;font-weight:700;font-size:16px">IGRI AMS</div><div style="color:var(--side-mute);font-size:12px">${window.AMS_STATUS?window.AMS_STATUS():"Saved in this browser · works offline"}</div></div></div>`+companySwitcher()+
@@ -596,8 +607,8 @@ function render(){
   const real=db;if(secOn()&&!can("hiddenacc"))db=maskedDb(real);
   try{
     renderSide();
-    let V={home:viewHome,dashboard:viewDash,sales:viewSales,invoice:viewInvoiceForm,purchases:viewPurchases,bill:viewBillForm,bank:viewBank,expenses:viewExpenses,parties:viewParties,check:viewCheck,quote:()=>viewQuoteForm("quote"),proforma:()=>viewQuoteForm("proforma"),gstacct:viewGstAcct,items:viewItems,ledgers:viewLedgers,reports:viewReports,gst:viewGst,itr:viewItr,settings:viewSettings,profile:viewProfile,statement:viewStatement,access:viewAccess}[route]||viewDash;
-    if(!canRoute(route,arg))V=()=>`<div class="card" style="max-width:620px;margin:40px auto"><h1>Not open to your login</h1><p>${route==="settings"?"Settings are kept for the owner.":["invoice","bill","quote","proforma"].includes(route)&&arg?"Your login adds new entries but cannot change saved ones. Ask the accounts head if something needs correcting, or for time-limited access.":"The owner or the accounts head has not opened this section to your login. They can give you access for a limited time."}</p><button class="btn" onclick="go('home')">Back to Home</button></div>`;
+    let V={home:viewHome,dashboard:viewDash,sales:viewSales,invoice:viewInvoiceForm,purchases:viewPurchases,bill:viewBillForm,bank:viewBank,expenses:viewExpenses,parties:viewParties,check:viewCheck,quote:()=>viewQuoteForm("quote"),proforma:()=>viewQuoteForm("proforma"),gstacct:viewGstAcct,items:viewItems,ledgers:viewLedgers,reports:viewReports,gst:viewGst,itr:viewItr,settings:viewSettings,profile:viewProfile,statement:viewStatement,access:viewAccess,cn:()=>viewNoteForm("cn"),sdn:()=>viewNoteForm("sdn"),pdn:()=>viewNoteForm("pdn"),books:viewBooks}[route]||viewDash;
+    if(!canRoute(route,arg))V=()=>`<div class="card" style="max-width:620px;margin:40px auto"><h1>Not open to your login</h1><p>${route==="settings"?"Settings are kept for the owner.":["invoice","bill","quote","proforma","cn","sdn","pdn"].includes(route)&&arg?"Your login adds new entries but cannot change saved ones. Ask the accounts head if something needs correcting, or for time-limited access.":"The owner or the accounts head has not opened this section to your login. They can give you access for a limited time."}</p><button class="btn" onclick="go('home')">Back to Home</button></div>`;
     else if(route==="home"&&secOn()&&!can("dashboard"))V=viewHomeEntry;
     const mn=document.getElementById("main");mn.style.setProperty("--sec",secColor(route));mn.innerHTML=`<div class="band" aria-hidden="true"></div>`+ban+V();
     pruneButtons(mn);pruneButtons(document.getElementById("side"));
@@ -682,33 +693,37 @@ function invTable(list,compact){
 function viewSales(){
   const tabs=["All","Unpaid","Overdue","Part paid","Paid"];const list=[...db.invoices].sort((a,b)=>b.date.localeCompare(a.date)).filter(i=>ui.salesTab==="All"||invStatus(i)===ui.salesTab);
   const tot=s=>db.invoices.filter(i=>s==="All"||invStatus(i)===s).reduce((a,i)=>a+calc(i).total,0);
-  const dt=ui.salesDoc||"inv";const seg=`<div class="tabs" role="tablist">${[["inv","Tax invoices"],["quote","Quotations"],["proforma","Proforma invoices"]].map(([k,l])=>`<button class="tab ${dt===k?"on":""}" onclick="ui.salesDoc='${k}';render()">${l}</button>`).join("")}</div>`;
+  const dt=ui.salesDoc||"inv";const seg=`<div class="tabs" role="tablist">${[["inv","Tax invoices"],["quote","Quotations"],["proforma","Proforma invoices"],["cn","Credit notes"],["sdn","Debit notes"]].map(([k,l])=>`<button class="tab ${dt===k?"on":""}" onclick="ui.salesDoc='${k}';render()">${l}</button>`).join("")}</div>`;
+  if(isNote(dt))return notesPage(dt,seg);
   if(dt!=="inv"){const ql=db.quotes.filter(q=>q.docType===dt).sort((a,b)=>b.date.localeCompare(a.date));const nm=dt==="quote"?"quotation":"proforma invoice";
     return `<div class="top"><div><div class="sub">Sales</div><h1>${dt==="quote"?"Quotations":"Proforma invoices"}</h1></div><button class="btn pri" onclick="go('${dt}')">+ New ${nm}</button></div>${seg}
 <div class="card flush">${ql.length?`<table class="t"><thead><tr><th>No.</th><th>Party</th><th>Date</th><th>Valid till</th><th class="n">Amount</th><th>Status</th><th></th></tr></thead><tbody>${ql.map(q=>`<tr><td>${h(q.no)}</td><td>${h(party(q.partyId).name)}</td><td>${fmtDate(q.date)}</td><td>${fmtDate(q.due)}</td><td class="n">${money(calc(q).total)}</td><td>${q.converted?'<span class="chip c-ok">Invoiced</span>':q.due<today()?'<span class="chip c-mute">Expired</span>':'<span class="chip c-info">Open</span>'}</td><td style="white-space:nowrap"><button class="btn sm" onclick="App.viewDoc('${dt}','${q.id}')">View</button> ${q.converted?"":`<button class="btn sm" onclick="App.convertQuote('${q.id}')">Convert to invoice</button>`}</td></tr>`).join("")}</tbody></table>`:`<div class="empty">No ${nm}s yet. They don't count in GST returns or ledgers until converted to a tax invoice.</div>`}</div>`;}
   return `<div class="top"><div><div class="sub">Sales</div><h1>Tax invoices</h1></div><button class="btn pri" onclick="go('invoice')">+ New invoice</button></div>${seg}
 <div class="tabs">${tabs.map(t=>`<button class="tab ${ui.salesTab===t?"on":""}" onclick="ui.salesTab='${t}';render()">${t} · ${money0(tot(t))}</button>`).join("")}</div>
 <div class="card flush">${invTable(list)}</div>
-<div class="note">Coming next in Sales: export invoices, delivery challans, credit and debit notes, recurring invoices, sales orders and job work, as listed in the spec.</div>`;
+<div class="note">Coming next in Sales: export invoices, delivery challans, recurring invoices, sales orders and job work.</div>`;
 }
 let draft=null;
 function newDraft(kind){const sale=kind!=="bill";const p=db.parties.find(x=>sale?x.type!=="vendor":x.type!=="customer");return{kind,id:null,no:"",date:today(),due:addDays(today(),kind==="inv"?30:15),partyId:p?.id||"",pos:p?.state||db.biz.state,lines:[{itemId:"",desc:"",hsn:"",uqc:"OTH",qty:1,rate:0,gst:18,disc:0}],tdsRate:p?.tdsRate||0,rcm:false,itc:true,capital:false,notes:"",project:""};}
 function docForm(kind){
-  const isInv=kind!=="bill";const kindName={inv:"tax invoice",quote:"quotation",proforma:"proforma invoice",bill:"purchase bill"}[kind];const k=calc(draft);const parties=db.parties.filter(x=>isInv?x.type!=="vendor":x.type!=="customer");
+  const isInv=kind!=="bill"&&kind!=="pdn";const note=isNote(kind);const kindName={inv:"tax invoice",quote:"quotation",proforma:"proforma invoice",bill:"purchase bill",cn:"credit note",sdn:"debit note",pdn:"purchase debit note"}[kind];
+  const srcDocs=note?(isInv?db.invoices:db.bills).filter(x=>x.partyId===draft.partyId).sort((a,b)=>b.date.localeCompare(a.date)):[];const k=calc(draft);const parties=db.parties.filter(x=>isInv?x.type!=="vendor":x.type!=="customer");
   return `<div class="top"><div><div class="sub">${isInv?"Sales":"Purchases"} / ${kindName}</div><h1>${draft.id?"Edit":"New"} ${kindName}</h1>${draft.fromQuote?`<div class="sub">From quotation ${h(db.quotes.find(q=>q.id===draft.fromQuote)?.no||"")}</div>`:""}</div>
-<div class="row">${isInv?`<label class="sub row" for="d-tpl">Template <select id="d-tpl" class="inp" style="width:auto" onchange="draft.template=this.value">${TEMPLATES.map(([t,l])=>`<option value="${t}" ${(draft.template||(db.biz.templates&&db.biz.templates[kind])||db.biz.template||"classic")===t?"selected":""}>${l}</option>`).join("")}</select></label>`:""}<button class="btn" onclick="go('${isInv?"sales":"purchases"}')">Cancel</button><button class="btn pri" onclick="App.saveDoc()">Save</button></div></div>
+<div class="row">${isInv?`<label class="sub row" for="d-tpl">Template <select id="d-tpl" class="inp" style="width:auto" onchange="draft.template=this.value">${TEMPLATES.map(([t,l])=>`<option value="${t}" ${(draft.template||(db.biz.templates&&db.biz.templates[kind])||db.biz.template||"classic")===t?"selected":""}>${l}</option>`).join("")}</select></label>`:""}<button class="btn" onclick="${note?`ui.${isInv?"salesDoc":"purDoc"}='${kind}';`:""}go('${isInv?"sales":"purchases"}')">Cancel</button><button class="btn pri" onclick="App.saveDoc()">Save</button></div></div>
 <div style="display:flex;flex-wrap:wrap;gap:16px;align-items:flex-start">
 <div style="display:flex;flex-direction:column;gap:16px;flex:3 1 640px;min-width:0">
 <div class="card f">
 <div style="grid-column:span 2"><label for="d-party">${isInv?"Customer":"Vendor"}</label><select id="d-party" onchange="this.value==='__new'?App.partyDlg(null,'${isInv?"customer":"vendor"}'):App.pickParty(this.value)"><option value="">Choose…</option><option value="__new">+ Add new ${isInv?"customer":"vendor"} by GSTIN</option>${parties.map(p=>`<option value="${p.id}" ${p.id===draft.partyId?"selected":""}>${h(p.name)}${p.gstin?" · "+p.gstin:""}</option>`).join("")}</select></div>
 ${draft.partyId?`<div style="grid-column:1/-1;margin-top:-4px" class="sub">Party check: ${verdictChip(checkVerdict(party(draft.partyId)))} <a href="#" onclick="event.preventDefault();go('check','${draft.partyId}')">See report</a></div>`:""}
-<div><label for="d-no">${isInv?"Number":"Vendor bill number"}</label><input id="d-no" value="${h(draft.no)}" placeholder="${isInv?"Auto: next in series":""}" onchange="draft.no=this.value"></div>
+<div><label for="d-no">${isInv||note?"Number":"Vendor bill number"}</label><input id="d-no" value="${h(draft.no)}" placeholder="${isInv||note?"Auto: next in series":""}" onchange="draft.no=this.value"></div>
 <div><label for="d-date">Date</label><input id="d-date" type="date" value="${draft.date}" onchange="draft.date=this.value"></div>
-${isInv?`<div><label for="d-due">${kind==="inv"?"Due date":"Valid till"}</label><input id="d-due" type="date" value="${draft.due}" onchange="draft.due=this.value"></div>`:""}
+${note?`<div><label for="d-against">Against ${isInv?"invoice":"bill"}</label><select id="d-against" onchange="App.pickAgainst(this.value)"><option value="">${draft.partyId?"Not linked to one "+(isInv?"invoice":"bill"):"Choose the party first"}</option>${srcDocs.map(x=>`<option value="${x.id}" ${x.id===(draft.invId||draft.billId)?"selected":""}>${h(x.no)} · ${fmtDate(x.date)} · ${money(calc(x).total)}</option>`).join("")}</select></div>
+<div><label for="d-reason">Reason</label><select id="d-reason" onchange="draft.reason=this.value">${NOTE_REASONS.map(r=>`<option ${r===draft.reason?"selected":""}>${r}</option>`).join("")}</select></div>`:""}
+${isInv&&!note?`<div><label for="d-due">${kind==="inv"?"Due date":"Valid till"}</label><input id="d-due" type="date" value="${draft.due}" onchange="draft.due=this.value"></div>`:""}
 <div><label for="d-pos">Place of supply</label><select id="d-pos" onchange="draft.pos=this.value;App.redraw()">${Object.entries(STATES).map(([c,n])=>`<option value="${c}" ${c===draft.pos?"selected":""}>${c} – ${n}</option>`).join("")}</select></div>
-${isInv?`<div><label for="d-proj">Project</label><input id="d-proj" value="${h(draft.project)}" onchange="draft.project=this.value"></div>
+${isInv&&!note?`<div><label for="d-proj">Project</label><input id="d-proj" value="${h(draft.project)}" onchange="draft.project=this.value"></div>
 <div><label for="d-tds">TDS client will deduct (%)</label><select id="d-tds" onchange="draft.tdsRate=+this.value;App.redraw()">${[0,0.1,1,2,5,10].map(r=>`<option ${+draft.tdsRate===r?"selected":""}>${r}</option>`).join("")}</select></div>`
-:`<div><label><input type="checkbox" ${draft.rcm?"checked":""} onchange="draft.rcm=this.checked;App.redraw()" style="width:auto;height:auto"> Reverse charge (RCM)</label><label><input type="checkbox" ${draft.itc!==false?"checked":""} onchange="draft.itc=this.checked" style="width:auto;height:auto"> Claim input tax credit</label><label><input type="checkbox" ${draft.capital?"checked":""} onchange="draft.capital=this.checked" style="width:auto;height:auto"> Capital asset</label></div>`}
+:note?(isInv?"":`<div><label><input type="checkbox" ${draft.itc!==false?"checked":""} onchange="draft.itc=this.checked" style="width:auto;height:auto"> Reverse the input tax credit claimed on this</label></div>`):`<div><label><input type="checkbox" ${draft.rcm?"checked":""} onchange="draft.rcm=this.checked;App.redraw()" style="width:auto;height:auto"> Reverse charge (RCM)</label><label><input type="checkbox" ${draft.itc!==false?"checked":""} onchange="draft.itc=this.checked" style="width:auto;height:auto"> Claim input tax credit</label><label><input type="checkbox" ${draft.capital?"checked":""} onchange="draft.capital=this.checked" style="width:auto;height:auto"> Capital asset</label></div>`}
 </div>
 <div class="card flush lines"><table class="t"><thead><tr><th style="min-width:180px">Item or service</th><th>HSN/SAC</th><th class="n">Qty</th><th class="n">Rate (₹)</th><th class="n">Disc %</th><th class="n">GST %</th><th class="n">Taxable (₹)</th><th></th></tr></thead><tbody>
 ${draft.lines.map((l,ix)=>`<tr><td><select onchange="App.pickItem(${ix},this.value)" aria-label="Item"><option value="">Type below or pick…</option>${db.items.map(it=>`<option value="${it.id}" ${it.id===l.itemId?"selected":""}>${h(it.name)}</option>`).join("")}</select><input style="margin-top:6px" value="${h(l.desc)}" placeholder="Description" aria-label="Description" onchange="draft.lines[${ix}].desc=this.value"></td>
@@ -727,7 +742,7 @@ ${k.intra?`<div class="sumrow"><span>CGST</span><span>${money(k.camt)}</span></d
 ${draft.rcm?`<div class="note warn">Reverse charge: the vendor charges no GST. You pay ${money(k.tax)} in cash in GSTR-3B and can claim it back as ITC.</div>`:""}
 <div class="sumrow"><span>Round off</span><span>${money(k.roundoff)}</span></div>
 <div class="sumrow b"><span>Total</span><span>${money(k.total)}</span></div>
-${isInv&&k.tds?`<div class="sumrow sub"><span>Less TDS by client (${draft.tdsRate}% of taxable)</span><span>${money(k.tds)}</span></div><div class="sumrow"><b>Expected in bank</b><b>${money(k.total-k.tds)}</b></div>`:""}
+${kind==="inv"&&k.tds?`<div class="sumrow sub"><span>Less TDS by client (${draft.tdsRate}% of taxable)</span><span>${money(k.tds)}</span></div><div class="sumrow"><b>Expected in bank</b><b>${money(k.total-k.tds)}</b></div>`:""}
 <p class="sub">${k.intra?"Same state as your GSTIN: CGST + SGST.":"Different state: IGST."} ${words(k.total)} Rupees only.</p></div>
 </div>`;
 }
@@ -736,8 +751,10 @@ function viewQuoteForm(kind){if(!draft||draft.kind!==kind||(arg&&draft.id!==arg)
 
 /* ---------- purchases ---------- */
 function viewPurchases(){
+  const pd=ui.purDoc||"bill";const seg=`<div class="tabs" role="tablist">${[["bill","Purchase bills"],["pdn","Debit notes"]].map(([k,l])=>`<button class="tab ${pd===k?"on":""}" onclick="ui.purDoc='${k}';render()">${l}</button>`).join("")}</div>`;
+  if(pd==="pdn")return notesPage("pdn",seg);
   const list=[...db.bills].sort((a,b)=>b.date.localeCompare(a.date));
-  return `<div class="top"><div><div class="sub">Purchases</div><h1>Purchase bills</h1></div><button class="btn pri" onclick="go('bill')">+ Purchase bill</button></div>
+  return `<div class="top"><div><div class="sub">Purchases</div><h1>Purchase bills</h1></div><button class="btn pri" onclick="go('bill')">+ Purchase bill</button></div>${seg}
 <div class="card flush">${list.length?`<table class="t"><thead><tr><th>Bill no.</th><th>Vendor</th><th>Date</th><th>Type</th><th class="n">Amount</th><th class="n">ITC</th><th>Status</th><th></th></tr></thead><tbody>${list.map(b=>{const k=calc(b);const bal=r2(k.total-billPaid(b));const p=party(b.partyId);return `<tr><td>${h(b.no)}</td><td>${h(p.name)}${p.msme?' <span class="chip c-info">MSME</span>':""}</td><td>${fmtDate(b.date)}</td><td>${b.rcm?'<span class="chip c-warn">RCM</span>':"Regular"}</td><td class="n">${money(k.total)}</td><td class="n">${b.itc===false?"—":money(k.tax)}</td><td>${statusChip(billStatus(b))}</td><td style="white-space:nowrap"><button class="btn sm" onclick="App.viewDoc('bill','${b.id}')">View</button> <button class="btn sm" onclick="go('bill','${b.id}')">Edit</button> ${bal>0.5?`<button class="btn sm" onclick="App.payDlg('${b.id}')">Pay</button>`:""}</td></tr>`;}).join("")}</tbody></table>`:`<div class="empty">No purchase bills yet.</div>`}</div>
 ${msmeWarn()}`;
 }
@@ -797,6 +814,7 @@ function viewLedgers(){
     db.receipts.filter(x=>x.partyId===p.id).forEach(x=>{rows.push({d:x.date,t:"Receipt "+x.no,dr:0,cr:+x.amount});if(+x.tds)rows.push({d:x.date,t:"TDS deducted by party",dr:0,cr:+x.tds});});
     db.bills.filter(x=>x.partyId===p.id).forEach(x=>rows.push({d:x.date,t:"Bill "+x.no,dr:0,cr:calc(x).total}));
     db.payments.filter(x=>x.partyId===p.id).forEach(x=>rows.push({d:x.date,t:"Payment "+x.no,dr:+x.amount,cr:0}));
+    (db.notes||[]).filter(x=>x.partyId===p.id).forEach(x=>{const t=calc(x).total;rows.push({d:x.date,t:(x.docType==="cn"?"Credit note ":"Debit note ")+x.no,dr:x.docType==="cn"?0:t,cr:x.docType==="cn"?t:0});});
     rows.sort((a,b)=>a.d.localeCompare(b.d));let bal=0;
     return `<div class="top"><div><div class="sub"><a href="#" onclick="event.preventDefault();go('ledgers')">Ledgers</a> / ${h(p.name)}</div><h1>Party ledger</h1></div><button class="btn" onclick="App.dlLedger('${p.id}')">Download</button></div>
 <div class="card flush"><table class="t"><thead><tr><th>Date</th><th>Particulars</th><th class="n">Debit</th><th class="n">Credit</th><th class="n">Balance</th></tr></thead><tbody>${rows.map(r=>{bal=r2(bal+r.dr-r.cr);return `<tr><td>${fmtDate(r.d)}</td><td>${h(r.t)}</td><td class="n">${r.dr?money(r.dr):""}</td><td class="n">${r.cr?money(r.cr):""}</td><td class="n">${money(Math.abs(bal))} ${bal>=0?"Dr":"Cr"}</td></tr>`;}).join("")}</tbody></table></div>`;
@@ -817,9 +835,9 @@ function viewReports(){
   const tdsR=db.receipts.filter(r=>inFY(r.date)).reduce((a,r)=>a+(+r.tds||0),0);
   return `<div class="top"><div><div class="sub">FY ${fyLabel()}</div><h1>Reports</h1></div><button class="btn" onclick="App.exportAll()">Bulk export (JSON backup)</button></div>
 <div class="grid2"><div class="card"><h2 style="margin-bottom:8px">Profit and loss</h2>
-<div class="sumrow"><span>Sales (taxable value)</span><span>${money(p.sales)}</span></div><div class="sumrow"><span>Purchases</span><span>−${money(p.purch).slice(1)}</span></div>
+<div class="sumrow"><span>Sales (net of credit and debit notes)</span><span>${money(p.sales)}</span></div>${p.other?`<div class="sumrow"><span>Other income</span><span>${money(p.other)}</span></div>`:""}<div class="sumrow"><span>Purchases</span><span>−${money(p.purch).slice(1)}</span></div>
 ${Object.entries(p.cats).map(([c,v])=>`<div class="sumrow sub"><span>${h(c)}</span><span>−${money(v).slice(1)}</span></div>`).join("")}
-<div class="sumrow b"><span>Net profit</span><span>${money(p.net)}</span></div><p class="sub">Depreciation, closing stock and accruals come with the full accounting module.</p></div>
+<div class="sumrow b"><span>Net profit</span><span>${money(p.net)}</span></div><p class="sub">Trial balance, balance sheet, day book, cash and bank books, and journal entries for depreciation or closing stock are under <a href="#" onclick="event.preventDefault();go('books')">Accounting</a>.</p></div>
 <div class="card flush"><div style="padding:14px"><h2>HSN/SAC sales summary</h2></div><table class="t"><thead><tr><th>HSN/SAC</th><th class="n">GST</th><th class="n">Taxable</th><th class="n">Tax</th></tr></thead><tbody>${Object.values(hsn).map(o=>`<tr><td>${h(o.hsn)}</td><td class="n">${o.rt}%</td><td class="n">${money(o.tx)}</td><td class="n">${money(o.tax)}</td></tr>`).join("")||`<tr><td colspan="4" class="empty">No sales yet</td></tr>`}</tbody></table></div>
 <div class="card"><h2 style="margin-bottom:8px">TDS summary</h2><div class="sumrow"><span>TDS receivable (deducted by clients)</span><b>${money(tdsR)}</b></div><p class="sub">Match this with Form 26AS before filing your ITR.</p></div></div>
 <div class="note">The other GimBooks reports (product-wise and party-wise sales and purchase, invoice and purchase details, GST sales and purchase registers, current stock, delivery challan, audit trail) come next and use the same data.</div>`;
@@ -1026,6 +1044,7 @@ function partyStatement(p,rate){
   db.invoices.filter(x=>x.partyId===p.id).forEach(x=>rows.push({date:x.date,ref:"Invoice "+x.no,dr:calc(x).total,cr:0,due:x.due,inv:x}));
   db.receipts.filter(x=>x.partyId===p.id).forEach(x=>{rows.push({date:x.date,ref:"Receipt "+(x.no||""),dr:0,cr:+x.amount});if(+x.tds)rows.push({date:x.date,ref:"TDS deducted by customer",dr:0,cr:+x.tds});});
   db.bills.filter(x=>x.partyId===p.id).forEach(x=>rows.push({date:x.date,ref:"Bill "+x.no,dr:0,cr:calc(x).total}));
+  (db.notes||[]).filter(x=>x.partyId===p.id).forEach(x=>{const t=calc(x).total;rows.push({date:x.date,ref:(x.docType==="cn"?"Credit note ":"Debit note ")+x.no,dr:x.docType==="cn"?0:t,cr:x.docType==="cn"?t:0});});
   db.payments.filter(x=>x.partyId===p.id).forEach(x=>{rows.push({date:x.date,ref:"Payment "+(x.no||""),dr:+x.amount,cr:0});if(+x.tds)rows.push({date:x.date,ref:"TDS deducted by us",dr:+x.tds,cr:0});});
   if(+p.opening)rows.push({date:"0000-00-00",ref:"Opening balance",dr:Math.max(+p.opening,0),cr:Math.max(-p.opening,0)});
   rows.sort((a,b)=>a.date.localeCompare(b.date)||(b.dr-a.dr));let bal=0;rows.forEach(r=>{bal=r2(bal+r.dr-r.cr);r.bal=bal;});
@@ -1140,7 +1159,7 @@ const ROLES={owner:{label:"Owner",rank:3},head:{label:"Accounts head",rank:2},en
 const SECTIONS=[["dashboard","Dashboard and money totals"],["sales","Sales"],["purchases","Purchases"],["bank","Bank Inbox"],["expenses","Expenses"],["parties","Parties"],["items","Items and services"],["ledgers","Ledgers and accounts"],["reports","Reports"],["gstacct","My GST account"],["gst","GST returns"],["itr","Income tax"],["profile","Company profile"]];
 const SPECIAL=[["edit","Change saved entries"],["hiddenacc","See hidden cash and bank accounts"]];
 const KEY_LABEL=Object.fromEntries([...SECTIONS,...SPECIAL,["settings","Settings"]]);
-const ROUTE_SEC_KEY={home:"home",dashboard:"dashboard",sales:"sales",invoice:"sales",quote:"sales",proforma:"sales",purchases:"purchases",bill:"purchases",bank:"bank",expenses:"expenses",parties:"parties",check:"parties",statement:"parties",items:"items",ledgers:"ledgers",reports:"reports",gstacct:"gstacct",gst:"gst",itr:"itr",profile:"profile",settings:"settings",access:"access"};
+const ROUTE_SEC_KEY={home:"home",dashboard:"dashboard",sales:"sales",invoice:"sales",quote:"sales",proforma:"sales",purchases:"purchases",bill:"purchases",bank:"bank",expenses:"expenses",parties:"parties",check:"parties",statement:"parties",items:"items",ledgers:"ledgers",reports:"reports",gstacct:"gstacct",gst:"gst",itr:"itr",profile:"profile",settings:"settings",access:"access",cn:"sales",sdn:"sales",pdn:"purchases",books:"ledgers"};
 const ENTRY_DEFAULT=["sales","purchases","expenses","parties","items"];
 const GRANT_HOURS=[[1,"1 hour"],[5,"5 hours"],[24,"1 day (the most allowed)"]];
 const IDLE_LOCK_MIN=20;
@@ -1160,7 +1179,7 @@ function can(key,withGrants=true){
   if(who.role==="head"){if(key==="hiddenacc")return granted;return true;}
   if(key==="edit"||key==="hiddenacc")return granted;
   return (s.entrySections||ENTRY_DEFAULT).includes(key)||granted;}
-function canRoute(r,a){const k=ROUTE_SEC_KEY[r]||r;if(!can(k))return false;if(["invoice","bill","quote","proforma"].includes(r)&&a&&!can("edit"))return false;return true;}
+function canRoute(r,a){const k=ROUTE_SEC_KEY[r]||r;if(!can(k))return false;if(["invoice","bill","quote","proforma","cn","sdn","pdn"].includes(r)&&a&&!can("edit"))return false;return true;}
 async function hashPw(pw,salt){const enc=new TextEncoder();const key=await crypto.subtle.importKey("raw",enc.encode(pw),"PBKDF2",false,["deriveBits"]);
   const bits=await crypto.subtle.deriveBits({name:"PBKDF2",salt:enc.encode(salt),iterations:150000,hash:"SHA-256"},key,256);return [...new Uint8Array(bits)].map(b=>b.toString(16).padStart(2,"0")).join("");}
 const newSalt=()=>[...crypto.getRandomValues(new Uint8Array(16))].map(b=>b.toString(16).padStart(2,"0")).join("");
@@ -1257,10 +1276,10 @@ const SEC_ACTIONS={
   revoke(id){const s=sec();const g=s.grants.find(x=>x.id===id);if(!g)return;g.until=Date.now()-1;logAct("Ended access early",s.users.find(u=>u.id===g.to)?.name);save();render();},
 };
 /* Which actions each login may run. Anything not listed follows the screen it sits on. */
-const ACTION_RULE={owner:["addCompany","delCompany","deleteCurrent","purgeBiz","purgeBizGo","restoreBiz","exportAll","exportOne","restore","doImport","listedDemo","setupBlank","saveBrand","setTpl","uploadImg","removeImg","bankDlg","bankOnDocs","branchDlg","delBranch","constChanged","applyListed","fetchListed","saveBiz","gstSendOtp","gstVerify","gstDisconnect","previewTpl"],
-  head:["personDlg","delPerson","adviserDlg","delAdviser","fileOnline","markFiled","addAccount","advanceDlg","userDlg","resetPw","toggleUser","toggleEntry","grant","revoke","redrawGrant"],
+const ACTION_RULE={owner:["setLock","clearLock","addCompany","delCompany","deleteCurrent","purgeBiz","purgeBizGo","restoreBiz","exportAll","exportOne","restore","doImport","listedDemo","setupBlank","saveBrand","setTpl","uploadImg","removeImg","bankDlg","bankOnDocs","branchDlg","delBranch","constChanged","applyListed","fetchListed","saveBiz","gstSendOtp","gstVerify","gstDisconnect","previewTpl"],
+  head:["coaDlg","journalDlg","saveJournal","reverseJournal","personDlg","delPerson","adviserDlg","delAdviser","fileOnline","markFiled","addAccount","advanceDlg","userDlg","resetPw","toggleUser","toggleEntry","grant","revoke","redrawGrant"],
   edit:["ignore"]};
-const ACTION_LABEL={saveDoc:"Saved a document",saveReceipt:"Recorded a receipt",savePay:"Recorded a payment",saveExpense:"Saved an expense",saveParty:"Saved a party",saveItem:"Saved an item",convertQuote:"Converted a quotation",post:"Posted a bank line",postAll:"Posted bank lines",choose:"Matched a bank line",ignore:"Ignored a bank line",importFile:"Imported a bank statement",markFiled:"Marked a return filed",fileOnline:"Filed a return",exportAll:"Exported all businesses",exportOne:"Exported this business",doImport:"Imported books",restoreBiz:"Restored a business",saveBiz:"Changed business details",bankDlg:"Changed a bank account",importMastersFile:"Imported parties or items"};
+const ACTION_LABEL={saveJournal:"Saved a journal entry",reverseJournal:"Reversed a journal entry",saveDoc:"Saved a document",saveReceipt:"Recorded a receipt",savePay:"Recorded a payment",saveExpense:"Saved an expense",saveParty:"Saved a party",saveItem:"Saved an item",convertQuote:"Converted a quotation",post:"Posted a bank line",postAll:"Posted bank lines",choose:"Matched a bank line",ignore:"Ignored a bank line",importFile:"Imported a bank statement",markFiled:"Marked a return filed",fileOnline:"Filed a return",exportAll:"Exported all businesses",exportOne:"Exported this business",doImport:"Imported books",restoreBiz:"Restored a business",saveBiz:"Changed business details",bankDlg:"Changed a bank account",importMastersFile:"Imported parties or items"};
 function guardApp(){
   const need={};ACTION_RULE.owner.forEach(n=>need[n]="owner");ACTION_RULE.head.forEach(n=>need[n]="head");ACTION_RULE.edit.forEach(n=>need[n]="edit");
   const free=["askDone","copyText","redraw"];
@@ -1360,6 +1379,141 @@ ${keys.length?`<table class="t"><thead><tr><th>Device</th><th>Added</th><th></th
 <div class="row"><button class="btn pri" onclick="App.addPasskey()">Add fingerprint or face on this device</button>${keys.length&&u.role!=="owner"?`<label style="display:flex;gap:8px;align-items:center"><input type="checkbox" style="width:auto;height:auto" ${u.requirePasskey?"checked":""} onchange="App.setRequirePasskey(this.checked)"> Ask for it at every login</label>`:""}</div>
 <p class="sub" style="margin:0">Add it on each device you use. It works in the IGRI AMS website and installed app; inside Claude it may not be offered.</p></div>`;}
 
+/* ---------- accounting: double-entry ledger, credit and debit notes, journals, books, lock date ---------- */
+const NOTE_KINDS={
+  cn:{name:"credit note",title:"CREDIT NOTE",side:"sale",sign:-1,prefix:"CN",ntty:"C",list:"Credit notes"},
+  sdn:{name:"debit note",title:"DEBIT NOTE",side:"sale",sign:1,prefix:"DN",ntty:"D",list:"Debit notes"},
+  pdn:{name:"purchase debit note",title:"DEBIT NOTE",side:"purchase",sign:-1,prefix:"PDN",list:"Debit notes"}};
+const NOTE_REASONS=["Sales return","Discount after sale","Rate difference","Deficiency in service","Correction in invoice","Other"];
+const notesOf=kind=>(db.notes||[]).filter(n=>n.docType===kind);
+const isNote=k=>!!NOTE_KINDS[k];
+/* Groups follow the usual Indian layout (as in Tally): nature A asset, L liability, C capital, I income, E expense. */
+const GROUPS=[["fa","Fixed assets","A"],["bank","Bank accounts","A"],["cash","Cash in hand","A"],["debtors","Sundry debtors","A"],["loansA","Loans and advances given","A"],["ca","Other current assets","A"],
+  ["capital","Capital account","C"],["loansL","Loans taken","L"],["creditors","Sundry creditors","L"],["duties","Duties and taxes","L"],["cl","Other current liabilities","L"],
+  ["sales","Sales","I"],["oi","Other income","I"],["purch","Purchases","E"],["dexp","Direct expenses","E"],["iexp","Indirect expenses","E"]];
+const GROUP=Object.fromEntries(GROUPS.map(([k,l,n])=>[k,{label:l,nature:n}]));
+const DIRECT_CATS=["Field consumables"];
+function chart(){const A=[];const add=(id,name,group,sys=true)=>A.push({id,name,group,sys});
+  add("sales","Sales","sales");add("purch","Purchases","purch");add("fa","Fixed assets (equipment)","fa");
+  const cats=new Set(EXP_CATS.filter(c=>c!==PERSONAL));(db.expenses||[]).forEach(e=>{if(e.category&&e.category!==PERSONAL)cats.add(e.category);});
+  [...cats].forEach(c=>add("exp:"+c,c,DIRECT_CATS.includes(c)?"dexp":"iexp"));
+  add("roundoff","Round off","iexp");add("capital","Capital account","capital");add("drawings","Drawings","capital");add("obd","Opening balance difference","capital");
+  [["c","CGST"],["s","SGST"],["i","IGST"]].forEach(([k,l])=>{add("out:"+k,"Output "+l,"duties");add("in:"+k,"Input "+l+" (ITC)","duties");});
+  add("tdsrec","TDS receivable (deducted by clients)","ca");add("tdspay","TDS payable (deducted by us)","duties");
+  db.accounts.forEach(a=>add("acc:"+a.id,a.name,a.type==="cash"?"cash":"bank"));
+  db.parties.forEach(p=>add("party:"+p.id,p.name,p.type==="vendor"?"creditors":"debtors"));
+  (db.coa||[]).forEach(c=>add("c:"+c.id,c.name,c.group,false));
+  return A;}
+function accName(id){const a=chart().find(x=>x.id===id);return a?a.name:id;}
+/* Every document becomes a voucher of debit and credit lines. The books, trial balance, balance sheet and
+   profit and loss all read from these, so they always agree. */
+function vouchers(){const V=[];const v=(date,type,no,narr,lines,ref)=>{lines=lines.filter(l=>Math.abs(l.dr||0)>0.004||Math.abs(l.cr||0)>0.004).map(l=>({acc:l.acc,dr:r2(l.dr||0),cr:r2(l.cr||0)}));
+    lines=lines.map(l=>l.dr<0?{acc:l.acc,dr:0,cr:-l.dr}:l.cr<0?{acc:l.acc,dr:-l.cr,cr:0}:l);if(lines.length)V.push({date,type,no,narr,lines,ref});};
+  const tax=(k,side,mul=1)=>[["c",k.camt],["s",k.samt],["i",k.iamt]].map(([t,a])=>({acc:side+":"+t,[mul>0?"cr":"dr"]:a}));
+  const fy=db.biz.fyStart||"2026-04-01";
+  db.accounts.forEach(a=>{if(+a.opening)v(fy,"Opening","","Opening balance",[{acc:"acc:"+a.id,dr:+a.opening},{acc:"obd",cr:+a.opening}]);});
+  db.parties.forEach(p=>{if(+p.opening)v(fy,"Opening","","Opening balance",[{acc:"party:"+p.id,dr:+p.opening},{acc:"obd",cr:+p.opening}]);});
+  const sale=(d,type,mul,ref)=>{const k=calc(d);const L=[{acc:"party:"+d.partyId,dr:mul*k.total},{acc:"sales",cr:mul*k.txval},{acc:"roundoff",cr:mul*k.roundoff}];if(!d.rcm)L.push(...tax(k,"out").map(l=>({acc:l.acc,cr:mul*l.cr})));v(d.date,type,d.no,party(d.partyId).name,L,ref);};
+  db.invoices.forEach(d=>sale(d,"Sales",1,{t:"inv",id:d.id}));
+  notesOf("sdn").forEach(d=>sale(d,"Debit note",1,{t:"sdn",id:d.id}));
+  notesOf("cn").forEach(d=>sale(d,"Credit note",-1,{t:"cn",id:d.id}));
+  const purchase=(d,type,mul,ref)=>{const k=calc(d);const cost=d.capital?"fa":"purch";const L=[{acc:"party:"+d.partyId,cr:mul*k.total},{acc:cost,dr:mul*k.txval},{acc:"roundoff",dr:mul*k.roundoff}];
+    const itc=d.itc!==false;[["c",k.camt],["s",k.samt],["i",k.iamt]].forEach(([t,a])=>{if(!a)return;L.push(itc?{acc:"in:"+t,dr:mul*a}:{acc:cost,dr:mul*a});if(d.rcm)L.push({acc:"out:"+t,cr:mul*a});});
+    v(d.date,type,d.no,party(d.partyId).name,L,ref);};
+  db.bills.forEach(d=>purchase(d,"Purchase",1,{t:"bill",id:d.id}));
+  notesOf("pdn").forEach(d=>purchase(d,"Debit note",-1,{t:"pdn",id:d.id}));
+  db.receipts.forEach(r=>v(r.date,"Receipt",r.no,party(r.partyId)?.name||"",[{acc:"acc:"+r.accountId,dr:+r.amount},{acc:"tdsrec",dr:+r.tds||0},{acc:"party:"+r.partyId,cr:(+r.amount)+(+r.tds||0)}],{t:"rcpt",id:r.id}));
+  db.payments.forEach(r=>v(r.date,"Payment",r.no,party(r.partyId)?.name||"",[{acc:"party:"+r.partyId,dr:(+r.amount)+(+r.tds||0)},{acc:"acc:"+r.accountId,cr:+r.amount},{acc:"tdspay",cr:+r.tds||0}],{t:"pay",id:r.id}));
+  db.expenses.forEach(e=>{const t=expTax(e),tot=expTotal(e);const L=[{acc:"acc:"+e.accountId,cr:tot}];
+    if(e.category===PERSONAL)L.push({acc:"drawings",dr:tot});else{L.push({acc:"exp:"+e.category,dr:(+e.amount)+(e.itc?0:t)});if(e.itc&&t){L.push({acc:"in:c",dr:r2(t/2)},{acc:"in:s",dr:r2(t-r2(t/2))});}}
+    v(e.date,"Expense",e.no,e.category+(e.notes?" · "+e.notes:""),L,{t:"exp",id:e.id});});
+  (db.journals||[]).forEach(j=>v(j.date,"Journal",j.no,j.narr,j.lines.map(l=>({acc:l.acc,dr:+l.dr||0,cr:+l.cr||0})),{t:"jv",id:j.id}));
+  return V.sort((a,b)=>a.date.localeCompare(b.date)||a.type.localeCompare(b.type));}
+function balances(from,to){const B={};vouchers().forEach(v=>{if((from&&v.date<from)||(to&&v.date>to))return;v.lines.forEach(l=>{const o=B[l.acc]||(B[l.acc]={dr:0,cr:0});o.dr+=l.dr;o.cr+=l.cr;});});Object.values(B).forEach(o=>{o.dr=r2(o.dr);o.cr=r2(o.cr);o.net=r2(o.dr-o.cr);});return B;}
+const natureOf=id=>{const a=chart().find(x=>x.id===id);return a?GROUP[a.group]?.nature:"A";};
+/* Profit and loss for a period, read from the ledger. */
+function pnl(from,to){const B=balances(from,to);const C=chart();const cats={};let sales=0,purch=0,other=0;
+  C.forEach(a=>{const b=B[a.id];if(!b)return;const n=GROUP[a.group]?.nature;
+    if(a.id==="sales")sales=-b.net;else if(a.id==="purch")purch=b.net;else if(n==="I")other+=-b.net;else if(n==="E"&&Math.abs(b.net)>0.004)cats[a.name]=r2((cats[a.name]||0)+b.net);});
+  const exp=Object.values(cats).reduce((s,x)=>s+x,0);return{sales:r2(sales),purch:r2(purch),other:r2(other),cats,exp:r2(exp),net:r2(sales+other-purch-exp)};}
+function trialBalance(to){const B=balances(null,to);const C=chart();const rows=C.map(a=>({...a,...(B[a.id]||{dr:0,cr:0,net:0})})).filter(r=>Math.abs(r.net)>0.004);
+  const dr=r2(rows.reduce((s,r)=>s+(r.net>0?r.net:0),0)),cr=r2(rows.reduce((s,r)=>s+(r.net<0?-r.net:0),0));return{rows,dr,cr};}
+function balanceSheet(to){const B=balances(null,to);const C=chart();const A={},L={};const put=(side,group,name,amt)=>{if(Math.abs(amt)<0.005)return;(side[group]=side[group]||[]).push({name,amt:r2(amt)});};
+  let gst=0,cap=0;
+  C.forEach(a=>{const b=B[a.id];if(!b||Math.abs(b.net)<0.005)return;const n=GROUP[a.group]?.nature;
+    if(a.id.startsWith("in:")||a.id.startsWith("out:")){gst+=b.net;return;}
+    if(a.id.startsWith("party:")){if(b.net>0)put(A,"Sundry debtors",a.name,b.net);else put(L,"Sundry creditors",a.name,-b.net);return;}
+    if(n==="A")put(A,GROUP[a.group].label,a.name,b.net);else if(n==="L")put(L,GROUP[a.group].label,a.name,-b.net);else if(n==="C")cap+=-b.net;});
+  if(gst>0)put(A,"Duties and taxes","GST input credit (net)",gst);else put(L,"Duties and taxes","GST payable (net)",-gst);
+  const pl=pnl(null,to).net;put(L,"Capital account","Capital and opening balances",cap);put(L,"Capital account","Profit and loss account",pl);
+  const tot=s=>r2(Object.values(s).flat().reduce((x,r)=>x+r.amt,0));return{A,L,ta:tot(A),tl:tot(L)};}
+function accountLedger(acc,from,to){const rows=[];let open=0;vouchers().forEach(v=>{v.lines.filter(l=>l.acc===acc).forEach(l=>{if(from&&v.date<from){open+=l.dr-l.cr;return;}if(to&&v.date>to)return;
+  const others=v.lines.filter(x=>x.acc!==acc&&(l.dr?x.cr:x.dr)).map(x=>accName(x.acc));rows.push({date:v.date,type:v.type,no:v.no,narr:v.narr,against:others.slice(0,2).join(", ")+(others.length>2?" …":""),dr:l.dr,cr:l.cr});});});
+  let bal=r2(open);rows.forEach(r=>{bal=r2(bal+r.dr-r.cr);r.bal=bal;});return{open:r2(open),rows,close:bal};}
+const isLocked=d=>!!(db.lockDate&&d&&d<=db.lockDate);
+const lockMsg=()=>`Books are locked up to ${fmtDate(db.lockDate)}. Entries on or before that date cannot be added or changed. The owner can change the lock date under Accounting.`;
+const balTxt=n=>`${money(Math.abs(n))} ${n>0.004?"Dr":n<-0.004?"Cr":""}`;
+
+function viewNoteForm(kind){if(!draft||draft.kind!==kind||(arg&&draft.id!==arg)){draft=arg?{...JSON.parse(JSON.stringify(db.notes.find(n=>n.id===arg))),kind}:{...newDraft(NOTE_KINDS[kind].side==="sale"?"inv":"bill"),kind,reason:"Discount after sale",against:""};}return docForm(kind);}
+function notesTable(kind){const list=notesOf(kind).sort((a,b)=>b.date.localeCompare(a.date));const K=NOTE_KINDS[kind];
+  return list.length?`<table class="t"><thead><tr><th>No.</th><th>Party</th><th>Date</th><th>Against</th><th>Reason</th><th class="n">Taxable</th><th class="n">GST</th><th class="n">Total</th><th></th></tr></thead><tbody>${list.map(n=>{const k=calc(n);return `<tr><td>${h(n.no)}</td><td>${h(party(n.partyId).name)}</td><td>${fmtDate(n.date)}</td><td>${h(n.againstNo||"—")}</td><td>${h(n.reason||"")}</td><td class="n">${money(k.txval)}</td><td class="n">${money(k.tax)}</td><td class="n">${money(k.total)}</td><td><button class="btn sm" onclick="App.viewDoc('${kind}','${n.id}')">View</button></td></tr>`;}).join("")}</tbody></table>`:`<div class="empty">No ${K.list.toLowerCase()} yet.</div>`;}
+function notesPage(kind,seg){const K=NOTE_KINDS[kind];const sale=K.side==="sale";
+  return `<div class="top"><div><div class="sub">${sale?"Sales":"Purchases"}</div><h1>${K.list}</h1></div><button class="btn pri" onclick="go('${kind}')">+ New ${K.name}</button></div>${seg}
+<div class="card flush">${notesTable(kind)}</div>
+<div class="note">${kind==="cn"?"Issue a credit note when a customer returns goods, gets a discount after the invoice, or was overcharged. It lowers the customer's balance and your output GST, and goes into GSTR-1 (credit/debit notes section).":kind==="sdn"?"Issue a debit note when you under-charged a customer. It adds to the customer's balance and your output GST, and goes into GSTR-1.":"Raise a debit note when you return goods to a supplier or they give a discount after the bill. It lowers what you owe and reverses the matching input tax credit."}</div>`;}
+
+function viewBooks(){const t=ui.booksTab||"coa";const tabs=[["coa","Chart of accounts"],["jv","Journal entries"],["tb","Trial balance"],["bs","Balance sheet"],["pl","Profit and loss"],["day","Day book"],["cash","Cash book"],["bank","Bank book"],["lock","Lock books"]];
+  const asOn=ui.asOn||today();const from=ui.bFrom||db.biz.fyStart,to=ui.bTo||today();
+  const seg=`<div class="tabs" role="tablist">${tabs.map(([k,l])=>`<button class="tab ${t===k?"on":""}" onclick="ui.booksTab='${k}';ui.ledgerAcc=null;render()">${l}</button>`).join("")}</div>`;
+  const range=`<div class="row"><label class="sub" for="b-from">From</label><input id="b-from" class="inp" type="date" style="width:auto" value="${from}" onchange="ui.bFrom=this.value;render()"><label class="sub" for="b-to">To</label><input id="b-to" class="inp" type="date" style="width:auto" value="${to}" onchange="ui.bTo=this.value;render()"></div>`;
+  const asOnSel=`<div class="row"><label class="sub" for="b-as">As on</label><input id="b-as" class="inp" type="date" style="width:auto" value="${asOn}" onchange="ui.asOn=this.value;render()"></div>`;
+  const head=(title,extra="")=>`<div class="top"><div><div class="sub">Accounting</div><h1>${title}</h1></div><div class="row">${extra}</div></div>${seg}`;
+  const accLink=(id,name)=>`<a href="#" onclick="event.preventDefault();ui.booksTab='ledger';ui.ledgerAcc='${id}';render()">${h(name)}</a>`;
+  if(t==="ledger"&&ui.ledgerAcc){const L=accountLedger(ui.ledgerAcc,from,to);
+    return head("Ledger: "+h(accName(ui.ledgerAcc)),range)+`<div class="card flush"><table class="t"><thead><tr><th>Date</th><th>Voucher</th><th>Particulars</th><th>Against</th><th class="n">Debit</th><th class="n">Credit</th><th class="n">Balance</th></tr></thead><tbody><tr><td>${fmtDate(from)}</td><td colspan="3"><b>Opening balance</b></td><td></td><td></td><td class="n">${balTxt(L.open)}</td></tr>${L.rows.map(r=>`<tr><td>${fmtDate(r.date)}</td><td>${h(r.type)} ${h(r.no||"")}</td><td>${h(r.narr||"")}</td><td class="sub">${h(r.against)}</td><td class="n">${r.dr?money(r.dr):""}</td><td class="n">${r.cr?money(r.cr):""}</td><td class="n">${balTxt(r.bal)}</td></tr>`).join("")}<tr><td colspan="6"><b>Closing balance</b></td><td class="n"><b>${balTxt(L.close)}</b></td></tr></tbody></table></div>`;}
+  if(t==="coa"){const B=balances(null,asOn);const C=chart();
+    return head("Chart of accounts",`${asOnSel}<button class="btn pri" onclick="App.coaDlg()">+ Account</button>`)+GROUPS.map(([g,label,n])=>{const accs=C.filter(a=>a.group===g);if(!accs.length)return"";
+      return `<div class="card flush" style="margin-bottom:12px"><div style="padding:12px 14px" class="row"><h2 style="flex:1">${label}</h2><span class="sub">${{A:"Asset",L:"Liability",C:"Capital",I:"Income",E:"Expense"}[n]}</span></div><table class="t"><tbody>${accs.map(a=>`<tr><td>${accLink(a.id,a.name)}${a.sys?"":' <span class="chip">Your account</span>'}</td><td class="n">${balTxt(B[a.id]?.net||0)}</td></tr>`).join("")}</tbody></table></div>`;}).join("");}
+  if(t==="jv"){const list=[...(db.journals||[])].sort((a,b)=>b.date.localeCompare(a.date));
+    return head("Journal entries",`<button class="btn pri" onclick="App.journalDlg()">+ Journal entry</button>`)+`<div class="card flush">${list.length?`<table class="t"><thead><tr><th>No.</th><th>Date</th><th>Narration</th><th>Accounts</th><th class="n">Amount</th><th></th></tr></thead><tbody>${list.map(j=>`<tr><td>${h(j.no)}</td><td>${fmtDate(j.date)}</td><td>${h(j.narr)}${j.reverses?' <span class="chip c-warn">Reversal</span>':""}${j.reversedBy?' <span class="chip c-mute">Reversed</span>':""}</td><td class="sub">${j.lines.map(l=>(+l.dr?"Dr ":"Cr ")+h(accName(l.acc))).join("<br>")}</td><td class="n">${money(j.lines.reduce((s,l)=>s+(+l.dr||0),0))}</td><td>${j.reversedBy||j.reverses?"":`<button class="btn sm" onclick="App.reverseJournal('${j.id}')">Reverse</button>`}</td></tr>`).join("")}</tbody></table>`:`<div class="empty">No journal entries yet. Use them for depreciation, adjustments, capital introduced, loans, interest and other entries without an invoice or bill.</div>`}</div><div class="note">Saved journal entries are never deleted. To correct one, reverse it and enter it again; both stay in the books for your accountant.</div>`;}
+  if(t==="tb"){const T=trialBalance(asOn);const ok=Math.abs(T.dr-T.cr)<0.01;
+    return head("Trial balance",asOnSel)+`<div class="card flush"><table class="t"><thead><tr><th>Account</th><th>Group</th><th class="n">Debit</th><th class="n">Credit</th></tr></thead><tbody>${T.rows.map(r=>`<tr><td>${accLink(r.id,r.name)}</td><td class="sub">${GROUP[r.group]?.label||""}</td><td class="n">${r.net>0?money(r.net):""}</td><td class="n">${r.net<0?money(-r.net):""}</td></tr>`).join("")}<tr><td colspan="2"><b>Total</b></td><td class="n"><b>${money(T.dr)}</b></td><td class="n"><b>${money(T.cr)}</b></td></tr></tbody></table></div><div class="note ${ok?"":"warn"}">${ok?"Debits equal credits: the books tally.":"Debits and credits differ by "+money(Math.abs(T.dr-T.cr))+". Please tell IGRI; this should never happen."}</div>`;}
+  if(t==="bs"){const S=balanceSheet(asOn);const side=(o,title,tot)=>`<div class="card flush"><div style="padding:12px 14px"><h2>${title}</h2></div><table class="t"><tbody>${Object.entries(o).map(([g,rs])=>`<tr><td colspan="2"><b>${h(g)}</b></td><td class="n"><b>${money(rs.reduce((s,r)=>s+r.amt,0))}</b></td></tr>${rs.map(r=>`<tr><td style="width:14px"></td><td>${h(r.name)}</td><td class="n">${money(r.amt)}</td></tr>`).join("")}`).join("")}<tr><td colspan="2"><b>Total</b></td><td class="n"><b>${money(tot)}</b></td></tr></tbody></table></div>`;
+    return head("Balance sheet",asOnSel)+`<div class="grid2">${side(S.L,"Capital and liabilities",S.tl)}${side(S.A,"Assets",S.ta)}</div><div class="note ${Math.abs(S.ta-S.tl)<0.01?"":"warn"}">${Math.abs(S.ta-S.tl)<0.01?"Assets equal capital and liabilities.":"The two sides differ by "+money(Math.abs(S.ta-S.tl))+"."} Depreciation and closing stock are entered as journal entries.</div>`;}
+  if(t==="pl"){const p=pnl(from,to);
+    return head("Profit and loss",range)+`<div class="card" style="max-width:720px"><div class="sumrow"><span>Sales (net of credit and debit notes)</span><span>${money(p.sales)}</span></div>${p.other?`<div class="sumrow"><span>Other income</span><span>${money(p.other)}</span></div>`:""}<div class="sumrow"><span>Purchases (net of returns)</span><span>−${money(p.purch).slice(1)}</span></div>${Object.entries(p.cats).map(([c,v])=>`<div class="sumrow sub"><span>${h(c)}</span><span>${v<0?money(-v):"−"+money(v).slice(1)}</span></div>`).join("")}<div class="sumrow b"><span>Net profit</span><span>${money(p.net)}</span></div></div>`;}
+  if(t==="day"){const V=vouchers().filter(v=>v.date>=from&&v.date<=to).reverse();
+    return head("Day book",range)+`<div class="card flush">${V.length?`<table class="t"><thead><tr><th>Date</th><th>Voucher</th><th>Particulars</th><th>Account</th><th class="n">Debit</th><th class="n">Credit</th></tr></thead><tbody>${V.map(v=>v.lines.map((l,i)=>`<tr${i===0?' style="border-top:2px solid var(--line2)"':""}><td>${i===0?fmtDate(v.date):""}</td><td>${i===0?h(v.type)+" "+h(v.no||""):""}</td><td>${i===0?h(v.narr||""):""}</td><td>${h(accName(l.acc))}</td><td class="n">${l.dr?money(l.dr):""}</td><td class="n">${l.cr?money(l.cr):""}</td></tr>`).join("")).join("")}</tbody></table>`:`<div class="empty">No entries in these dates.</div>`}</div>`;}
+  if(t==="cash"||t==="bank"){const accs=db.accounts.filter(a=>t==="cash"?a.type==="cash":a.type==="bank");const sel=ui["book_"+t]&&accs.find(a=>a.id===ui["book_"+t])?ui["book_"+t]:accs[0]?.id;
+    if(!sel)return head(t==="cash"?"Cash book":"Bank book")+`<div class="card empty">No ${t} account yet.</div>`;const L=accountLedger("acc:"+sel,from,to);
+    return head(t==="cash"?"Cash book":"Bank book",`${accs.length>1?`<select class="inp" style="width:auto" aria-label="Account" onchange="ui.book_${t}=this.value;render()">${accs.map(a=>`<option value="${a.id}" ${a.id===sel?"selected":""}>${h(a.name)}</option>`).join("")}</select>`:""}${range}`)+`<div class="card flush"><table class="t"><thead><tr><th>Date</th><th>Voucher</th><th>Particulars</th><th>Against</th><th class="n">Money in</th><th class="n">Money out</th><th class="n">Balance</th></tr></thead><tbody><tr><td>${fmtDate(from)}</td><td colspan="5"><b>Opening balance</b></td><td class="n">${money(L.open)}</td></tr>${L.rows.map(r=>`<tr><td>${fmtDate(r.date)}</td><td>${h(r.type)} ${h(r.no||"")}</td><td>${h(r.narr||"")}</td><td class="sub">${h(r.against)}</td><td class="n">${r.dr?money(r.dr):""}</td><td class="n">${r.cr?money(r.cr):""}</td><td class="n">${money(r.bal)}</td></tr>`).join("")}<tr><td colspan="6"><b>Closing balance</b></td><td class="n"><b>${money(L.close)}</b></td></tr></tbody></table></div>`;}
+  if(t==="lock")return head("Lock books")+`<div class="card" style="max-width:720px;display:flex;flex-direction:column;gap:12px"><p style="margin:0">After you file a return or close a month, lock the books up to that date. Nothing dated on or before it can then be added or changed by anyone, so filed figures stay as filed.</p>
+<div class="row"><label for="lk-date">Locked up to</label><input id="lk-date" class="inp" type="date" style="width:auto" value="${db.lockDate||""}"><button class="btn pri" onclick="App.setLock()">Save lock date</button>${db.lockDate?`<button class="btn" onclick="App.clearLock()">Remove lock</button>`:""}</div>
+<p class="sub" style="margin:0">${db.lockDate?"Now locked up to "+fmtDate(db.lockDate)+".":"Not locked."} Only the owner can change this, and every change is written in the activity log.</p></div>`;
+  return "";}
+
+const ACC_ACTIONS={
+  coaDlg(){ask("Add an account",[{id:"n",label:"Account name",value:""},{id:"g",label:"Group",options:GROUPS.filter(([k])=>!["debtors","creditors","bank","cash"].includes(k)).map(([k,l,n])=>[k,l+" ("+{A:"asset",L:"liability",C:"capital",I:"income",E:"expense"}[n]+")"]),value:"iexp"}],v=>{
+    if(!v.n.trim())return toast("Enter a name");if(chart().some(a=>a.name.toLowerCase()===v.n.trim().toLowerCase()))return toast("An account with that name exists");
+    db.coa=db.coa||[];db.coa.push({id:uid(),name:v.n.trim(),group:v.g});save();toast("Account added");render();},"Add account");},
+  journalDlg(seed){window.__jv=seed||window.__jv||{date:today(),narr:"",lines:[{acc:"",dr:"",cr:""},{acc:"",dr:"",cr:""}]};const J=window.__jv;const C=chart();
+    const opts=sel=>`<option value="">Choose account…</option>`+GROUPS.map(([g,l])=>{const a=C.filter(x=>x.group===g);return a.length?`<optgroup label="${h(l)}">${a.map(x=>`<option value="${x.id}" ${x.id===sel?"selected":""}>${h(x.name)}</option>`).join("")}</optgroup>`:"";}).join("");
+    const dr=r2(J.lines.reduce((s,l)=>s+(+l.dr||0),0)),cr=r2(J.lines.reduce((s,l)=>s+(+l.cr||0),0));
+    modal(`<h2>Journal entry</h2><div class="f"><div><label for="jv-date">Date</label><input id="jv-date" type="date" value="${J.date}" onchange="window.__jv.date=this.value"></div><div style="grid-column:span 2"><label for="jv-narr">Narration</label><input id="jv-narr" value="${h(J.narr)}" placeholder="For example: depreciation on drone for the year" onchange="window.__jv.narr=this.value"></div></div>
+<table class="t" style="margin-top:10px"><thead><tr><th>Account</th><th class="n">Debit (₹)</th><th class="n">Credit (₹)</th><th></th></tr></thead><tbody>${J.lines.map((l,i)=>`<tr><td><select aria-label="Account" onchange="window.__jv.lines[${i}].acc=this.value">${opts(l.acc)}</select></td><td><input type="number" step="any" aria-label="Debit" style="text-align:right;width:120px" value="${l.dr}" onchange="window.__jv.lines[${i}].dr=this.value;window.__jv.lines[${i}].cr=this.value?'':window.__jv.lines[${i}].cr;setTimeout(()=>App.journalDlg(window.__jv),0)"></td><td><input type="number" step="any" aria-label="Credit" style="text-align:right;width:120px" value="${l.cr}" onchange="window.__jv.lines[${i}].cr=this.value;window.__jv.lines[${i}].dr=this.value?'':window.__jv.lines[${i}].dr;setTimeout(()=>App.journalDlg(window.__jv),0)"></td><td>${J.lines.length>2?`<button class="btn sm danger" aria-label="Remove line" onclick="window.__jv.lines.splice(${i},1);setTimeout(()=>App.journalDlg(window.__jv),0)">✕</button>`:""}</td></tr>`).join("")}
+<tr><td><button class="btn sm" onclick="window.__jv.lines.push({acc:'',dr:'',cr:''});setTimeout(()=>App.journalDlg(window.__jv),0)">+ Line</button></td><td class="n"><b>${money(dr)}</b></td><td class="n"><b>${money(cr)}</b></td><td></td></tr></tbody></table>
+<p class="sub">${Math.abs(dr-cr)<0.005&&dr>0?"Debits equal credits.":"Debits and credits must be equal. Difference: "+money(Math.abs(dr-cr))}</p>
+<div class="row"><button class="btn pri" onclick="App.saveJournal()">Save journal entry</button><button class="btn" onclick="window.__jv=null;modal('')">Cancel</button></div>`);},
+  saveJournal(){const J=window.__jv;if(!J)return;J.date=document.getElementById("jv-date").value;J.narr=document.getElementById("jv-narr").value.trim();
+    const lines=J.lines.filter(l=>l.acc&&((+l.dr||0)>0||(+l.cr||0)>0)).map(l=>({acc:l.acc,dr:r2(+l.dr||0),cr:r2(+l.cr||0)}));
+    const dr=r2(lines.reduce((s,l)=>s+l.dr,0)),cr=r2(lines.reduce((s,l)=>s+l.cr,0));
+    if(lines.length<2)return toast("Use at least two accounts");if(Math.abs(dr-cr)>0.004||dr<=0)return toast("Debits and credits must be equal");if(!J.narr)return toast("Write a narration");if(isLocked(J.date))return toast(lockMsg());
+    db.journals=db.journals||[];db.seq.jv=(db.seq.jv||0)+1;db.journals.push({id:uid(),no:`JV/${fyLabel()}/${String(db.seq.jv).padStart(3,"0")}`,date:J.date,narr:J.narr,lines});window.__jv=null;save();modal("");toast("Journal entry saved");ui.booksTab="jv";render();},
+  reverseJournal(id){const j=db.journals.find(x=>x.id===id);ask(`Reverse ${j.no}? A new entry with debits and credits swapped is added today; both stay in the books.`,[],()=>{if(isLocked(today()))return toast(lockMsg());db.seq.jv=(db.seq.jv||0)+1;const r={id:uid(),no:`JV/${fyLabel()}/${String(db.seq.jv).padStart(3,"0")}`,date:today(),narr:"Reversal of "+j.no+": "+j.narr,lines:j.lines.map(l=>({acc:l.acc,dr:l.cr,cr:l.dr})),reverses:j.id};j.reversedBy=r.id;db.journals.push(r);save();toast(j.no+" reversed");render();},"Reverse");},
+  setLock(){const d=document.getElementById("lk-date").value;if(!d)return toast("Choose a date");if(d>today())return toast("The lock date cannot be in the future");const old=db.lockDate;db.lockDate=d;if(typeof logAct==="function")logAct("Locked books up to "+fmtDate(d),old?"was "+fmtDate(old):"");save();toast("Books locked up to "+fmtDate(d));render();},
+  clearLock(){ask("Remove the lock? Entries before the old lock date can then be changed again.",[],()=>{const old=db.lockDate;db.lockDate="";if(typeof logAct==="function")logAct("Removed book lock","was "+fmtDate(old));save();render();},"Remove lock");},
+};
+
 /* ---------- actions ---------- */
 let dlCap;try{dlCap=window.claude?.use?window.claude.use("downloads").catch(()=>null):Promise.resolve(null);}catch(e){dlCap=Promise.resolve(null);}
 async function dl(name,text,type){
@@ -1384,7 +1538,9 @@ const App={
     if(!draft.partyId)return toast("Choose a party");if(!draft.lines.length||draft.lines.some(l=>!(+l.qty)||!(l.desc||"").trim()))return toast("Every line needs a description and quantity");
     if(draft.lines.some(l=>!l.hsn))return toast("Every line needs an HSN or SAC code");
     const pp=party(draft.partyId);if(pp.gstStatus&&/cancel|suspend/i.test(pp.gstStatus)&&!draft.__ack){draft.__ack=true;return toast(`${pp.name}'s GSTIN is ${pp.gstStatus}. Check before billing; press Save again to continue.`);}
+    if(isLocked(draft.date))return toast(lockMsg());if(draft.id){const old=App.findDoc(draft.kind,draft.id);if(old&&isLocked(old.date))return toast(lockMsg());}
     const d=JSON.parse(JSON.stringify(draft));const kind=d.kind;delete d.kind;delete d.__ack;
+    if(isNote(kind)){d.docType=kind;if(!d.id){d.id=uid();d.no=d.no||nextNo(kind);db.notes.push(d);}else{const i=db.notes.findIndex(x=>x.id===d.id);db.notes[i]=d;}save();draft=null;const sale=NOTE_KINDS[kind].side==="sale";if(sale)ui.salesDoc=kind;else ui.purDoc=kind;toast(d.no+" saved");go(sale?"sales":"purchases");App.viewDoc(kind,d.id);return;}
     if(kind==="quote"||kind==="proforma"){d.docType=kind;if(!d.id){d.id=uid();d.no=d.no||nextNo(kind==="quote"?"qt":"pf");db.quotes.push(d);}else{const i=db.quotes.findIndex(x=>x.id===d.id);db.quotes[i]=d;}save();draft=null;ui.salesDoc=kind;toast(d.no+" saved");go("sales");App.viewDoc(kind,d.id);return;}
     if(kind==="inv"&&d.fromQuote&&!d.id){const q=db.quotes.find(x=>x.id===d.fromQuote);if(q)q.converted=true;}
     if(kind==="inv"){if(!d.id){d.id=uid();d.no=d.no||nextNo("inv");db.invoices.push(d);}else{const i=db.invoices.findIndex(x=>x.id===d.id);db.invoices[i]=d;}save();draft=null;toast("Invoice "+d.no+" saved");go("sales");App.viewInv(d.id);}
@@ -1395,18 +1551,20 @@ const App={
     modal(`<div class="row noprint" style="justify-content:space-between"><h2>${DOC_TITLE[type].charAt(0)+DOC_TITLE[type].slice(1).toLowerCase()} ${h(d.no)}</h2><label class="sub row" for="tplsel">Template <select id="tplsel" class="inp" style="width:auto;height:36px" onchange="App.viewDoc('${type}','${id}',this.value)">${TEMPLATES.map(([k,l])=>`<option value="${k}" ${(tpl||d.template||(db.biz.templates&&db.biz.templates[type])||db.biz.template||"classic")===k?"selected":""}>${l}</option>`).join("")}</select></label></div>
 <div style="background:#E5E7EB;padding:14px;border-radius:10px;overflow:auto">${renderDoc(d,type,tpl)}</div>
 <div class="row noprint"><button class="btn pri" onclick="App.dlDoc()">Download to print or PDF</button>${tpl?`<button class="btn" onclick="App.keepTpl()">Use this template for this document</button>`:""}${type==="bill"?"":`<button class="btn" onclick="modal('');go('${type==="inv"?"invoice":type}','${id}')">Edit</button>`}${type==="quote"||type==="proforma"?`<button class="btn" onclick="App.convertQuote('${id}')">Convert to tax invoice</button>`:""}${type==="inv"?`<button class="btn" onclick="App.shareInv('${id}')">Copy WhatsApp message</button>`:""}<button class="btn" onclick="modal('')">Close</button></div>`);},
-  findDoc(type,id){return type==="inv"?db.invoices.find(x=>x.id===id):type==="bill"?db.bills.find(x=>x.id===id):db.quotes.find(x=>x.id===id);},
+  findDoc(type,id){return type==="inv"?db.invoices.find(x=>x.id===id):type==="bill"?db.bills.find(x=>x.id===id):isNote(type)?db.notes.find(x=>x.id===id):db.quotes.find(x=>x.id===id);},
+  pickAgainst(id){const src=(NOTE_KINDS[draft.kind].side==="sale"?db.invoices:db.bills).find(x=>x.id===id);if(NOTE_KINDS[draft.kind].side==="sale"){draft.invId=id||null;}else draft.billId=id||null;
+    if(src){draft.againstNo=src.no;draft.againstDate=src.date;draft.pos=src.pos;if(draft.lines.length===1&&!draft.lines[0].desc)draft.lines=JSON.parse(JSON.stringify(src.lines)).map(l=>({...l,qty:l.qty}));}else{draft.againstNo="";draft.againstDate="";}App.redraw();},
   keepTpl(){const {type,id,tpl}=App.__doc;App.findDoc(type,id).template=tpl;save();toast("Template saved for this document");App.viewDoc(type,id);},
   dlDoc(){const {type,id,tpl}=App.__doc;const d=App.findDoc(type,id);dl(`${DOC_TITLE[type].replace(/ /g,"_")}_${d.no.replace(/[^A-Za-z0-9]+/g,"-")}.html`,`<!DOCTYPE html><html><head><meta charset="utf-8"><title>${h(d.no)}</title><style>body{margin:0;padding:24px;background:#fff}@media print{body{padding:0}}</style></head><body>${renderDoc(d,type,tpl)}<script>window.onload=()=>window.print()<\/script></body></html>`,"text/html");},
   convertQuote(id){const q=db.quotes.find(x=>x.id===id);const d=JSON.parse(JSON.stringify(q));delete d.docType;delete d.template;window.__pending={...d,kind:"inv",id:null,no:"",date:today(),due:addDays(today(),30),fromQuote:q.id};modal("");go("invoice");},
   shareInv(id){const i=db.invoices.find(x=>x.id===id),k=calc(i);const t=`Dear ${party(i.partyId).name}, please find invoice ${i.no} dated ${fmtDate(i.date)} for ${money(k.total)}, due on ${fmtDate(i.due)}. Bank: ${bankLine()}. Thank you, ${db.biz.name}`;modal(`<h2>WhatsApp message</h2><textarea id="wa-txt" class="inp" style="height:120px;padding:8px">${h(t)}</textarea><div class="row"><button class="btn pri" onclick="App.copyText('wa-txt')">Copy</button><button class="btn" onclick="modal('')">Close</button></div>`);},
   receiptDlg(id){const i=db.invoices.find(x=>x.id===id),k=calc(i),bal=r2(k.total-invPaid(i));const tds=invPaid(i)===0?k.tds:0;
     modal(`<h2>Record payment for ${h(i.no)}</h2><div class="f"><div><label for="r-date">Date</label><input id="r-date" type="date" value="${today()}"></div><div><label for="r-amt">Amount received (₹)</label><input id="r-amt" type="number" value="${r2(bal-tds)}"></div><div><label for="r-tds">TDS deducted by client (₹)</label><input id="r-tds" type="number" value="${tds}"></div><div><label for="r-acc">Received in</label><select id="r-acc">${db.accounts.map(a=>`<option value="${a.id}">${h(a.name)}</option>`).join("")}</select></div></div><p class="sub">Balance due ${money(bal)}. TDS is tracked for your ITR and matched with Form 26AS.</p><div class="row"><button class="btn pri" onclick="App.saveReceipt('${i.id}')">Save receipt</button><button class="btn" onclick="modal('')">Cancel</button></div>`);},
-  saveReceipt(id){const i=db.invoices.find(x=>x.id===id);const amt=+document.getElementById("r-amt").value,tds=+document.getElementById("r-tds").value||0;if(!(amt>0))return toast("Enter the amount");db.receipts.push({id:uid(),no:nextNo("rcpt"),date:document.getElementById("r-date").value,partyId:i.partyId,invId:i.id,amount:amt,tds,accountId:document.getElementById("r-acc").value});save();modal("");toast("Receipt saved");render();},
+  saveReceipt(id){if(isLocked(document.getElementById("r-date").value))return toast(lockMsg());const i=db.invoices.find(x=>x.id===id);const amt=+document.getElementById("r-amt").value,tds=+document.getElementById("r-tds").value||0;if(!(amt>0))return toast("Enter the amount");db.receipts.push({id:uid(),no:nextNo("rcpt"),date:document.getElementById("r-date").value,partyId:i.partyId,invId:i.id,amount:amt,tds,accountId:document.getElementById("r-acc").value});save();modal("");toast("Receipt saved");render();},
   payDlg(id){const b=db.bills.find(x=>x.id===id),bal=r2(calc(b).total-billPaid(b));modal(`<h2>Pay bill ${h(b.no)}</h2><div class="f"><div><label for="p-date">Date</label><input id="p-date" type="date" value="${today()}"></div><div><label for="p-amt">Amount (₹)</label><input id="p-amt" type="number" value="${bal}"></div><div><label for="p-acc">Paid from</label><select id="p-acc">${db.accounts.map(a=>`<option value="${a.id}">${h(a.name)}</option>`).join("")}</select></div></div><div class="row"><button class="btn pri" onclick="App.savePay('${b.id}')">Save payment</button><button class="btn" onclick="modal('')">Cancel</button></div>`);},
-  savePay(id){const b=db.bills.find(x=>x.id===id);const amt=+document.getElementById("p-amt").value;if(!(amt>0))return toast("Enter the amount");db.payments.push({id:uid(),no:nextNo("pay"),date:document.getElementById("p-date").value,partyId:b.partyId,billId:b.id,amount:amt,tds:0,accountId:document.getElementById("p-acc").value});save();modal("");toast("Payment saved");render();},
+  savePay(id){if(isLocked(document.getElementById("p-date").value))return toast(lockMsg());const b=db.bills.find(x=>x.id===id);const amt=+document.getElementById("p-amt").value;if(!(amt>0))return toast("Enter the amount");db.payments.push({id:uid(),no:nextNo("pay"),date:document.getElementById("p-date").value,partyId:b.partyId,billId:b.id,amount:amt,tds:0,accountId:document.getElementById("p-acc").value});save();modal("");toast("Payment saved");render();},
   expenseDlg(){modal(`<h2>New expense</h2><div class="f"><div><label for="e-date">Date</label><input id="e-date" type="date" value="${today()}"></div><div><label for="e-cat">Category</label><select id="e-cat">${EXP_CATS.map(c=>`<option>${c}</option>`).join("")}</select></div><div><label for="e-amt">Amount before GST (₹)</label><input id="e-amt" type="number"></div><div><label for="e-gst">GST %</label><select id="e-gst">${GST_RATES.map(r=>`<option>${r}</option>`).join("")}</select></div><div><label for="e-acc">Paid from</label><select id="e-acc">${db.accounts.map(a=>`<option value="${a.id}">${h(a.name)}</option>`).join("")}</select></div><div><label for="e-notes">Notes</label><input id="e-notes"></div><div><label><input id="e-itc" type="checkbox" style="width:auto;height:auto"> Claim ITC (GST bill in business name)</label></div></div><div class="row"><button class="btn pri" onclick="App.saveExpense()">Save</button><button class="btn" onclick="modal('')">Cancel</button></div>`);},
-  saveExpense(){const amt=+document.getElementById("e-amt").value;if(!(amt>0))return toast("Enter the amount");db.expenses.push({id:uid(),no:nextNo("exp"),date:document.getElementById("e-date").value,category:document.getElementById("e-cat").value,amount:amt,gst:+document.getElementById("e-gst").value,itc:document.getElementById("e-itc").checked,partyId:"",accountId:document.getElementById("e-acc").value,notes:document.getElementById("e-notes").value});save();modal("");render();},
+  saveExpense(){if(isLocked(document.getElementById("e-date").value))return toast(lockMsg());const amt=+document.getElementById("e-amt").value;if(!(amt>0))return toast("Enter the amount");db.expenses.push({id:uid(),no:nextNo("exp"),date:document.getElementById("e-date").value,category:document.getElementById("e-cat").value,amount:amt,gst:+document.getElementById("e-gst").value,itc:document.getElementById("e-itc").checked,partyId:"",accountId:document.getElementById("e-acc").value,notes:document.getElementById("e-notes").value});save();modal("");render();},
   partyDlg(id,forType){const p=id?db.parties.find(x=>x.id===id):{name:"",tradeName:"",gstin:"",type:forType||"customer",address:"",city:"",pincode:"",phone:"",email:"",tdsRate:0,msme:false,state:db.biz.state,constitution:"",gstStatus:"",taxpayerType:"",regDate:""};
     window.__partyFor=forType?draft:null;
     modal(`<h2>${id?"Edit":"New"} party</h2>
@@ -1500,7 +1658,7 @@ const App={
     if(!d.biz||!Array.isArray(d.invoices))throw 0;db=fixDb(d);save();toast("Backup restored");render();}catch(e){toast("That file is not an IGRI AMS backup");}};rd.readAsText(f);}
 };
 window.addEventListener("hashchange",()=>{const[r,a]=location.hash.slice(1).split("/");if(r&&r!==route){route=r;arg=a||null;render();}});
-Object.assign(App,PROFILE_ACTIONS,EXTRA_ACTIONS,DATA_ACTIONS,SEC_ACTIONS,REC_ACTIONS);guardApp();
+Object.assign(App,PROFILE_ACTIONS,EXTRA_ACTIONS,DATA_ACTIONS,SEC_ACTIONS,REC_ACTIONS,ACC_ACTIONS);guardApp();
 window.AMS_RELOAD=window.AMS_RELOAD||(()=>{reg=readReg();db=load();if(db.demoGstins)seedDemoDir();render();});
 window.AMS_NOTICE=m=>modal(`<h2>Please note</h2><p>${h(m)}</p><div class="row"><button class="btn pri" onclick="modal('')">OK</button></div>`);
 (async function init(){if(window.AMS_BOOT){await window.AMS_BOOT();reg=readReg();db=load();}if(db.demoGstins)seedDemoDir();const[r,a]=location.hash.slice(1).split("/");if(r){route=r;arg=a||null;}render();})();
