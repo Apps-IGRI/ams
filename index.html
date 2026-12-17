@@ -657,7 +657,7 @@ ${R(T("t-s2","Invoices",`${db.invoices.length} · ${unpaid.length} unpaid`,SD("i
 ${R(T("t-s2","e-Invoice (IRN)",db.biz.einvoice?(irnWait?`${irnWait} waiting`:"All registered"):"Not required",GT("einv")),T("t-s2","E-way bill",ewbWait?`${ewbWait} needed`:"None pending",GT("einv")))}${A}
 ${R(T("t-s2","Credit and debit notes",`${notesN} this year`,SD("cn")),T("t-s2","Payment reminders",rem?`${rem} to send today`:"None due",rem?"App.remindersDlg()":"go('settings')"))}${A}
 ${R(T("t-s","Receive payment",`${money0(recv)} to receive`,SD("inv","ui.salesTab='Unpaid';")),T("t-s2","Refunds and TDS","Refund or TDS voucher",SD("rfd")))}</div>
-<div class="lane"><h3>PURCHASES</h3>${T("t-p2","Purchase order",`${open("po")} open`,PD("po"))}${A}
+<div class="lane"><h3>PURCHASES</h3>${R(T("t-p2","Purchase order",`${open("po")} open`,PD("po")),window.__canSample?T("t-p2","Read a bill with Claude","Photo or PDF fills the bill","document.getElementById('home-rb').click()"):T("t-p2","Import books","From Tally, GimBooks and others","go('migrate')"))}<input id="home-rb" type="file" accept="image/*,application/pdf" multiple style="display:none" onchange="App.readBill(this)">${A}
 ${T("t-p","Enter purchase bill","Regular, reverse charge or capital goods","go('bill')",1)}${A}
 ${R(T("t-p2","Bills",`${db.bills.length} · ${unbills.length} unpaid`,PD("bill")),T("t-p2","Vendors",`${db.parties.filter(p=>!p.mergedInto).filter(p=>p.type!=="customer").length} parties`,"go('parties')"))}${A}
 ${R(T("t-p2","Purchase return","Debit note to vendor",PD("pdn")),T("t-p2","IMS: accept or reject","Supplier invoices from portal",GT("month")))}${A}
@@ -666,7 +666,8 @@ ${R(T("t-p","Pay vendor",`${money0(pay)} to pay`,PD("bill")),T("t-p2","Vendor re
 ${T("t-i","Stock summary",`Value ${money0(sv)} at average cost`,IV("sum"),1)}${A}
 ${R(T("t-i2","Adjust stock","Damage, loss, found",IV("adj")),T("t-i2","Transfer stock","Between godowns",IV("god")))}${A}
 ${T("t-i",low?"Low stock":"Stock levels",low?`${low} item${low>1?"s":""} at or below reorder`:"Nothing below reorder level",IV("low"))}${A}
-${R(T("t-i2","Stock by category","Quantity and value",IV("cat")),T("t-i2","Batches and expiry",(()=>{const n=expiringList().length;return n?`${n} batch${n>1?"es":""} expiring or expired`:"Nothing near expiry";})(),RP("batches")))}</div>
+${R(T("t-i2","Price levels",priceLevels().length?priceLevels().map(l=>h(l.name)).join(", "):"Wholesale, retail…","go('settings')"),T("t-i2","Stock by category","Quantity and value",IV("cat")))}${A}
+${R(T("t-i2","Stock reports","Current stock, challans",RP("stock")),T("t-i2","Batches and expiry",(()=>{const n=expiringList().length;return n?`${n} batch${n>1?"es":""} expiring or expired`:"Nothing near expiry";})(),RP("batches")))}</div>
 <div class="lane"><h3>BANK AND CASH</h3>${R(T("t-b2","Import statement","CSV from any bank","go('bank')"),T("t-b2","Paste SMS or email","Bank alerts","go('bank');App.pasteSms()"))}${A}
 ${T("t-b","Bank Inbox",pending?`${pending} lines to review`:"All lines posted","go('bank')",1)}${A}
 ${R(T("t-b2","Record expense","Cash or bank","App.expenseDlg()"),T("t-b2","Expenses",`${db.expenses.length} ${db.expenses.length===1?"entry":"entries"}`,"go('expenses')"))}${A}
