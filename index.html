@@ -108,7 +108,7 @@ table.t{width:100%;border-collapse:separate;border-spacing:0}
 <script>
 "use strict";
 /* ---------- constants ---------- */
-const STATES={"01":"Jammu and Kashmir","02":"Himachal Pradesh","03":"Punjab","04":"Chandigarh","05":"Uttarakhand","06":"Haryana","07":"Delhi","08":"Rajasthan","09":"Uttar Pradesh","10":"Bihar","11":"Sikkim","12":"Arunachal Pradesh","13":"Nagaland","14":"Manipur","15":"Mizoram","16":"Tripura","17":"Meghalaya","18":"Assam","19":"West Bengal","20":"Jharkhand","21":"Odisha","22":"Chhattisgarh","23":"Madhya Pradesh","24":"Gujarat","26":"Dadra and Nagar Haveli and Daman and Diu","27":"Maharashtra","29":"Karnataka","30":"Goa","31":"Lakshadweep","32":"Kerala","33":"Tamil Nadu","34":"Puducherry","35":"Andaman and Nicobar Islands","36":"Telangana","37":"Andhra Pradesh","38":"Ladakh","97":"Other Territory"};
+const STATES={"01":"Jammu and Kashmir","02":"Himachal Pradesh","03":"Punjab","04":"Chandigarh","05":"Uttarakhand","06":"Haryana","07":"Delhi","08":"Rajasthan","09":"Uttar Pradesh","10":"Bihar","11":"Sikkim","12":"Arunachal Pradesh","13":"Nagaland","14":"Manipur","15":"Mizoram","16":"Tripura","17":"Meghalaya","18":"Assam","19":"West Bengal","20":"Jharkhand","21":"Odisha","22":"Chhattisgarh","23":"Madhya Pradesh","24":"Gujarat","26":"Dadra and Nagar Haveli and Daman and Diu","27":"Maharashtra","29":"Karnataka","30":"Goa","31":"Lakshadweep","32":"Kerala","33":"Tamil Nadu","34":"Puducherry","35":"Andaman and Nicobar Islands","36":"Telangana","37":"Andhra Pradesh","38":"Ladakh","96":"Foreign country (export)","97":"Other Territory"};
 const GST_RATES=[0,0.25,3,5,18,40];
 const UQC=["OTH","NOS","KGS","MTR","SQM","HRS","DAY","LTR","SET","UNT"];
 const EXP_CATS=["Vehicle expenses","Travel","Field consumables","Office expenses","Rent","Electricity","Telephone and internet","Salaries","Professional fees","Bank charges","Software subscriptions","Repairs","Drawings (personal)"];
@@ -233,7 +233,7 @@ function readReg(){try{const r=JSON.parse(lsGet(REG_KEY)||"null");if(r&&r.list&&
 let reg=readReg();
 const dbKey=id=>id==="c1"?KEY:KEY+":"+id;
 function saveReg(){lsSet(REG_KEY,JSON.stringify(reg));}
-function fixDb(d){["quotes","people","advisers","notes","journals","coa"].forEach(k=>{if(!d[k])d[k]=[];});if(d.listing===undefined)d.listing=null;return d;}
+function fixDb(d){["quotes","people","advisers","notes","journals","coa","recurring"].forEach(k=>{if(!d[k])d[k]=[];});if(d.listing===undefined)d.listing=null;return d;}
 function load(){try{const s=lsGet(dbKey(reg.current));if(s)return fixDb(JSON.parse(s));}catch(e){}return fixDb(blank());}
 function save(){if(db.__masked)return;const c=reg.list.find(x=>x.id===reg.current);if(c&&db.biz){c.name=db.biz.tradeName||db.biz.name;c.gstin=db.biz.gstin;}saveReg();lsSet(dbKey(reg.current),JSON.stringify(db));}
 let db=load();
@@ -245,8 +245,8 @@ const fyStartYear=()=>+db.biz.fyStart.slice(0,4);
 const fyLabel=()=>{const y=fyStartYear();return `${String(y).slice(2)}-${String(y+1).slice(2)}`};
 const inFY=d=>d>=db.biz.fyStart&&d<`${fyStartYear()+1}-04-01`;
 function calc(doc){
-  const intra=doc.pos===db.biz.state;let tx=0,i=0,c=0,s=0;
-  const lines=(doc.lines||[]).map(l=>{const t=r2((+l.qty||0)*(+l.rate||0)*(1-(+l.disc||0)/100));const tax=r2(t*(+l.gst||0)/100);let li=0,lc=0,ls=0;if(intra){lc=r2(tax/2);ls=r2(tax-lc);}else li=tax;tx+=t;i+=li;c+=lc;s+=ls;return{...l,txval:t,iamt:li,camt:lc,samt:ls};});
+  const intra=doc.pos===db.biz.state;let tx=0,i=0,c=0,s=0;const fx=fxRate(doc),zero=doc.invType==="bos"||(doc.invType==="exp"&&doc.expType!=="WPAY");
+  const lines=(doc.lines||[]).map(l=>{const t=r2((+l.qty||0)*(+l.rate||0)*fx*(1-(+l.disc||0)/100));const tax=zero?0:r2(t*(+l.gst||0)/100);let li=0,lc=0,ls=0;if(intra){lc=r2(tax/2);ls=r2(tax-lc);}else li=tax;tx+=t;i+=li;c+=lc;s+=ls;return{...l,txval:t,iamt:li,camt:lc,samt:ls};});
   const tax=r2(i+c+s);const charged=doc.rcm?0:tax;const pre=r2(tx+charged);const total=Math.round(pre);
   return{lines,intra,txval:r2(tx),iamt:r2(i),camt:r2(c),samt:r2(s),tax,roundoff:r2(total-pre),total,tds:r2(tx*(+doc.tdsRate||0)/100)};
 }
@@ -272,19 +272,21 @@ function accountBalance(acc){
 }
 const expTax=e=>r2((+e.amount)*(+e.gst||0)/100);
 const expTotal=e=>r2((+e.amount)+expTax(e));
-function nextNo(kind){db.seq[kind]=(db.seq[kind]||0)+1;const p={inv:db.biz.prefix||"INV",rcpt:"RCPT",pay:"PAY",exp:"EXP",qt:"QT",pf:"PF",cn:"CN",sdn:"DN",pdn:"PDN"}[kind];return `${p}/${fyLabel()}/${String(db.seq[kind]).padStart(3,"0")}`;}
+function nextNo(kind){db.seq[kind]=(db.seq[kind]||0)+1;const p={inv:db.biz.prefix||"INV",rcpt:"RCPT",pay:"PAY",exp:"EXP",qt:"QT",pf:"PF",cn:"CN",sdn:"DN",pdn:"PDN",bos:"BOS",xinv:"EX",so:"SO",dc:"DC",po:"PO",rfd:"RFD",vrf:"VRF",tdsv:"TDSV"}[kind];return `${p}/${fyLabel()}/${String(db.seq[kind]).padStart(3,"0")}`;}
 
 /* ---------- GST returns ---------- */
 function gstr1(month){
   const invs=db.invoices.filter(x=>mkey(x.date)===month).sort((a,b)=>a.no.localeCompare(b.no));
-  const b2b={},b2cl={},b2cs={},hB={},hC={};
+  const b2b={},b2cl={},b2cs={},hB={},hC={},expS={},nilS={};
   invs.forEach(inv=>{
     const p=party(inv.partyId),k=calc(inv);
     const byRate={};k.lines.forEach(l=>{const r=byRate[l.gst]||(byRate[l.gst]={rt:+l.gst,txval:0,iamt:0,camt:0,samt:0,csamt:0});r.txval+=l.txval;r.iamt+=l.iamt;r.camt+=l.camt;r.samt+=l.samt;});
     const itms=Object.values(byRate).map((r,ix)=>({num:ix+1,itm_det:{rt:r.rt,txval:r2(r.txval),iamt:r2(r.iamt),camt:r2(r.camt),samt:r2(r.samt),csamt:0}}));
     const invObj={inum:inv.no,idt:gstDate(inv.date),val:k.total,pos:inv.pos,rchrg:inv.rcm?"Y":"N",inv_typ:"R",itms};
     const isB2B=!!p.gstin;
-    if(isB2B){(b2b[p.gstin]||(b2b[p.gstin]={ctin:p.gstin,inv:[]})).inv.push(invObj);}
+    if(inv.invType==="exp"){const et=inv.expType==="WPAY"?"WPAY":"WOPAY";(expS[et]||(expS[et]={exp_typ:et,inv:[]})).inv.push({inum:inv.no,idt:gstDate(inv.date),val:k.total,sbpcode:inv.port||"",sbnum:inv.sbNo||"",sbdt:inv.sbDate?gstDate(inv.sbDate):"",itms:Object.values(byRate).map(r=>({rt:et==="WPAY"?r.rt:0,txval:r2(r.txval),iamt:r2(r.iamt),csamt:0}))});}
+    else if(inv.invType==="bos"){const key=(k.intra?"INTRA":"INTR")+(isB2B?"B2B":"B2C");nilS[key]=(nilS[key]||0)+k.txval;}
+    else if(isB2B){(b2b[p.gstin]||(b2b[p.gstin]={ctin:p.gstin,inv:[]})).inv.push(invObj);}
     else if(!k.intra&&k.total>B2CL_LIMIT){(b2cl[inv.pos]||(b2cl[inv.pos]={pos:inv.pos,inv:[]})).inv.push(invObj);}
     else{Object.values(byRate).forEach(r=>{const key=inv.pos+"|"+r.rt;const o=b2cs[key]||(b2cs[key]={sply_ty:k.intra?"INTRA":"INTER",pos:inv.pos,typ:"OE",rt:r.rt,txval:0,iamt:0,camt:0,samt:0,csamt:0});o.txval+=r.txval;o.iamt+=r.iamt;o.camt+=r.camt;o.samt+=r.samt;});}
     const H=isB2B?hB:hC;
@@ -306,18 +308,20 @@ function gstr1(month){
     const H=p.gstin?hB:hC;k.lines.forEach(l=>{const svc=String(l.hsn||"").startsWith("99");const key=l.hsn+"|"+l.gst+"|"+(l.uqc||"OTH");const o=H[key]||(H[key]={hsn_sc:String(l.hsn||""),desc:(l.desc||"").slice(0,30).trim(),uqc:svc?"NA":(l.uqc||"OTH"),qty:0,rt:+l.gst,txval:0,iamt:0,camt:0,samt:0,csamt:0});if(!svc)o.qty+=m*(+l.qty||0);o.txval+=m*l.txval;o.iamt+=m*l.iamt;o.camt+=m*l.camt;o.samt+=m*l.samt;});});
   if(Object.keys(b2cs).length)json.b2cs=Object.values(b2cs).map(fix);
   if(Object.keys(cdnr).length)json.cdnr=Object.values(cdnr);
+  if(Object.keys(expS).length)json.exp=Object.values(expS);
+  if(Object.keys(nilS).length)json.nil={inv:Object.entries(nilS).map(([k,v])=>({sply_ty:k,expt_amt:r2(v),nil_amt:0,ngsup_amt:0}))};
   if(cdnur.length)json.cdnur=cdnur;
   json.hsn={hsn_b2b:hsnArr(hB),hsn_b2c:hsnArr(hC)};
   const dd=(num,list)=>{list=[...list].sort((a,b)=>a.no.localeCompare(b.no));return list.length?[{doc_num:num,docs:[{num:1,from:list[0].no,to:list[list.length-1].no,totnum:list.length,cancel:0,net_issue:list.length}]}]:[];};
   json.doc_issue={doc_det:[...dd(1,invs),...dd(4,nts.filter(n=>n.docType==="sdn")),...dd(5,nts.filter(n=>n.docType==="cn"))]};
   const sum=(arr,f)=>r2(arr.reduce((a,x)=>a+f(x),0));
   const sec=list=>({n:list.length,tx:sum(list,x=>calc(x).txval),tax:sum(list,x=>calc(x).tax),val:sum(list,x=>calc(x).total)});
-  const isB=x=>!!party(x.partyId).gstin, isL=x=>!isB(x)&&!calc(x).intra&&calc(x).total>B2CL_LIMIT;
-  return{json,invs,notes:nts,summary:{b2b:sec(invs.filter(isB)),b2cl:sec(invs.filter(isL)),b2cs:sec(invs.filter(x=>!isB(x)&&!isL(x))),all:sec(invs),cdn:sec(nts)},hsnB:hsnArr(hB),hsnC:hsnArr(hC)};
+  const tx=x=>!x.invType||x.invType==="tax",isB=x=>tx(x)&&!!party(x.partyId).gstin, isL=x=>tx(x)&&!isB(x)&&!calc(x).intra&&calc(x).total>B2CL_LIMIT;
+  return{json,invs,notes:nts,summary:{b2b:sec(invs.filter(isB)),b2cl:sec(invs.filter(isL)),b2cs:sec(invs.filter(x=>tx(x)&&!isB(x)&&!isL(x))),exp:sec(invs.filter(x=>x.invType==="exp")),nil:sec(invs.filter(x=>x.invType==="bos")),all:sec(invs),cdn:sec(nts)},hsnB:hsnArr(hB),hsnC:hsnArr(hC)};
 }
 function gstr3b(month){
   const L={i:0,c:0,s:0},RC={i:0,c:0,s:0},C={i:0,c:0,s:0};let outTx=0,rcmTx=0;
-  db.invoices.filter(x=>mkey(x.date)===month).forEach(x=>{const k=calc(x);outTx+=k.txval;L.i+=k.iamt;L.c+=k.camt;L.s+=k.samt;});
+  let zeroTx=0,nilTx=0;db.invoices.filter(x=>mkey(x.date)===month).forEach(x=>{const k=calc(x);if(x.invType==="exp"){zeroTx+=k.txval;L.i+=k.iamt;return;}if(x.invType==="bos"){nilTx+=k.txval;return;}outTx+=k.txval;L.i+=k.iamt;L.c+=k.camt;L.s+=k.samt;});
   db.bills.filter(x=>mkey(x.date)===month).forEach(x=>{const k=calc(x);if(x.rcm){rcmTx+=k.txval;RC.i+=k.iamt;RC.c+=k.camt;RC.s+=k.samt;}if(x.itc!==false){C.i+=k.iamt;C.c+=k.camt;C.s+=k.samt;}});
   db.expenses.filter(e=>mkey(e.date)===month&&e.itc).forEach(e=>{const t=expTax(e);C.c+=r2(t/2);C.s+=r2(t-r2(t/2));});
   (db.notes||[]).filter(n=>mkey(n.date)===month).forEach(n=>{const k=calc(n);if(n.docType==="pdn"){if(n.itc!==false){C.i-=k.iamt;C.c-=k.camt;C.s-=k.samt;}return;}const m=n.docType==="cn"?-1:1;outTx+=m*k.txval;L.i+=m*k.iamt;L.c+=m*k.camt;L.s+=m*k.samt;});
@@ -327,7 +331,7 @@ function gstr3b(month){
   const use=(from,to)=>{const u=Math.min(cr[from],liab[to]);cr[from]=r2(cr[from]-u);liab[to]=r2(liab[to]-u);used[from]=r2(used[from]+u);};
   use("i","i");use("i","c");use("i","s");use("c","c");use("c","i");use("s","s");use("s","i");
   const cash={i:r2(liab.i+RC.i),c:r2(liab.c+RC.c),s:r2(liab.s+RC.s)};
-  return{outTx:r2(outTx),rcmTx:r2(rcmTx),L,RC,C,used,cash,cashTotal:r2(cash.i+cash.c+cash.s),carry:cr};
+  return{outTx:r2(outTx),zeroTx:r2(zeroTx),nilTx:r2(nilTx),rcmTx:r2(rcmTx),L,RC,C,used,cash,cashTotal:r2(cash.i+cash.c+cash.s),carry:cr};
 }
 
 /* ---------- income tax (estimate) ---------- */
@@ -541,13 +545,13 @@ ${st===2?`<div class="card f"><div><label for="g-otp">OTP sent by the GST portal
 
 /* ---------- printable documents and templates ---------- */
 const TEMPLATES=[["classic","Classic"],["modern","Modern band"],["minimal","Minimal"],["bold","Bold"],["grid","Boxed (Tally style)"],["compact","Compact / thermal"]];
-const DOC_TITLE={inv:"TAX INVOICE",quote:"QUOTATION",proforma:"PROFORMA INVOICE",bill:"PURCHASE VOUCHER",cn:"CREDIT NOTE",sdn:"DEBIT NOTE",pdn:"DEBIT NOTE"};
+const DOC_TITLE={inv:"TAX INVOICE",quote:"QUOTATION",proforma:"PROFORMA INVOICE",bill:"PURCHASE VOUCHER",cn:"CREDIT NOTE",sdn:"DEBIT NOTE",pdn:"DEBIT NOTE",so:"SALES ORDER",dc:"DELIVERY CHALLAN",po:"PURCHASE ORDER"};
 const siteUrl=u=>{u=(u||"").trim();if(!u)return"";if(!/^https?:\/\//i.test(u))u="https://"+u;return /^https?:\/\/[^\s"'<>]+$/i.test(u)?u:"";};
 const siteLabel=u=>(u||"").replace(/^https?:\/\//i,"").replace(/\/$/,"");
 function renderDoc(d,type,tplOverride){
   const b=db.biz,p=party(d.partyId),k=calc(d),ac=b.accent||"#C62828";
   const tpl=tplOverride||d.template||(b.templates&&b.templates[type])||b.template||"classic";
-  const title=DOC_TITLE[type];const web=siteUrl(b.website);
+  const title=type==="inv"?invTitle(d):DOC_TITLE[type];const web=siteUrl(b.website);const cur=d.invType==="exp"?(d.cur||"USD"):"";
   const T={classic:{th:"background:#F3F4F6;color:#111",bd:"border-bottom:1px solid #E5E7EB"},modern:{th:`background:${ac}1A;color:#111`,bd:"border-bottom:1px solid #E5E7EB"},minimal:{th:"color:#6B7280;font-weight:500",bd:"border-bottom:1px solid #F0F0F0"},bold:{th:`background:${ac};color:#fff`,bd:"border-bottom:1px solid #E5E7EB"},grid:{th:"background:#F3F4F6;color:#111;border:1px solid #9CA3AF",bd:"border:1px solid #9CA3AF"},compact:{th:"border-bottom:1px dashed #555",bd:"border-bottom:1px dashed #BBB"}}[tpl]||{};
   const small=tpl==="compact";const fs=small?"12px":"13px";
   const logo=b.logo?`<img src="${b.logo}" alt="${h(b.name)} logo" style="max-height:${small?44:64}px;max-width:${small?160:210}px;display:block">`:"";
@@ -557,14 +561,14 @@ function renderDoc(d,type,tplOverride){
   const dateLbl=type==="quote"?"Valid till":type==="proforma"?"Valid till":"Due";
   const meta=`<div><b>${h(d.no)}</b></div><div>Date ${fmtDate(d.date)}</div>${d.due&&["inv","quote","proforma"].includes(type)?`<div>${dateLbl} ${fmtDate(d.due)}</div>`:""}${d.againstNo?`<div>Against ${type==="pdn"?"bill":"invoice"} ${h(d.againstNo)}${d.againstDate?" dated "+fmtDate(d.againstDate):""}</div>`:""}${d.reason&&isNote(type)?`<div>Reason: ${h(d.reason)}</div>`:""}`;
   const pty=`<div style="font-size:11px;letter-spacing:.05em;color:#6B7280">${type==="bill"?"SUPPLIER":"BILL TO"}</div><div style="font-weight:700">${h(p.name)}</div><div>${h(p.address||p.city||"")}</div>${p.gstin?`<div>GSTIN ${h(p.gstin)}</div>`:""}${siteUrl(p.website)?`<div><a href="${h(siteUrl(p.website))}" target="_blank" rel="noopener" style="color:${ac}">${h(siteLabel(p.website))}</a></div>`:""}`;
-  const supply=`<div>Place of supply: ${d.pos} – ${h(STATES[d.pos]||"")}</div>${d.project?`<div>Project: ${h(d.project)}</div>`:""}${d.rcm?"<div>Reverse charge: Yes</div>":""}`;
+  const supply=`${d.invType==="exp"?`<div>${d.expType==="WPAY"?"Export with payment of IGST":"Supply meant for export under LUT without payment of IGST"}${d.lut?" · LUT "+h(d.lut):""}</div><div>${d.country?"Country of destination: "+h(d.country)+" · ":""}Currency ${h(cur)} at ₹${h(d.fxRate)}</div>${d.port||d.sbNo?`<div>Port ${h(d.port||"")}${d.sbNo?" · Shipping bill "+h(d.sbNo)+(d.sbDate?" dated "+fmtDate(d.sbDate):""):""}</div>`:""}`:""}${d.invType==="bos"?"<div>Exempt, nil-rated or composition supply: no GST charged</div>":""}${type==="dc"&&d.dcType?`<div>Challan for: ${h(d.dcType)}${d.vehicle?" · Vehicle "+h(d.vehicle):""}</div>`:""}<div>Place of supply: ${d.pos} – ${h(STATES[d.pos]||"")}</div>${d.project?`<div>Project: ${h(d.project)}</div>`:""}${d.rcm?"<div>Reverse charge: Yes</div>":""}`;
   const cell=(x,al)=>`<td style="padding:${small?"4px 3px":"8px 8px"};${T.bd};text-align:${al||"left"};vertical-align:top">${x}</td>`;
   const hcell=(x,al)=>`<th style="padding:${small?"4px 3px":"8px 8px"};${T.th};text-align:${al||"left"};font-size:${small?"11px":"12px"};font-weight:600">${x}</th>`;
-  const table=`<table style="width:100%;border-collapse:collapse;margin-top:14px;font-size:${fs}"><thead><tr>${hcell("#")}${hcell("Description")}${small?"":hcell("HSN/SAC")}${hcell("Qty","right")}${hcell("Rate","right")}${hcell("Amount","right")}${small?"":hcell("GST","right")}</tr></thead><tbody>${k.lines.map((l,ix)=>`<tr>${cell(ix+1)}${cell(h(l.desc)+(small?`<div style="color:#6B7280">${h(l.hsn)} · GST ${l.gst}%</div>`:""))}${small?"":cell(h(l.hsn))}${cell(l.qty,"right")}${cell(money(l.rate),"right")}${cell(money(l.txval),"right")}${small?"":cell(l.gst+"%","right")}</tr>`).join("")}</tbody></table>`;
+  const table=`<table style="width:100%;border-collapse:collapse;margin-top:14px;font-size:${fs}"><thead><tr>${hcell("#")}${hcell("Description")}${small?"":hcell("HSN/SAC")}${hcell("Qty","right")}${hcell("Rate","right")}${hcell("Amount","right")}${small?"":hcell("GST","right")}</tr></thead><tbody>${k.lines.map((l,ix)=>`<tr>${cell(ix+1)}${cell(h(l.desc)+(small?`<div style="color:#6B7280">${h(l.hsn)} · GST ${l.gst}%</div>`:""))}${small?"":cell(h(l.hsn))}${cell(l.qty,"right")}${cell(cur?cur+" "+(+l.rate).toLocaleString("en-IN",{minimumFractionDigits:2,maximumFractionDigits:2}):money(l.rate),"right")}${cell(money(l.txval),"right")}${small?"":cell(l.gst+"%","right")}</tr>`).join("")}</tbody></table>`;
   const row=(a,v,strong)=>`<div style="display:flex;justify-content:space-between;gap:16px;padding:3px 0;${strong?`font-weight:700;font-size:${small?14:16}px;border-top:1px solid #D1D5DB;margin-top:4px;padding-top:6px;${tpl==="bold"?`background:${ac};color:#fff;padding:8px;border:0`:""}`:""}"><span>${a}</span><span>${v}</span></div>`;
-  const totals=`<div style="margin-left:auto;max-width:${small?"100%":"300px"};margin-top:10px;font-size:${fs}">${row("Taxable value",money(k.txval))}${k.intra?row("CGST",money(k.camt))+row("SGST",money(k.samt)):row("IGST",money(k.iamt))}${d.rcm?row("Tax payable on reverse charge",money(k.tax)):""}${row("Round off",money(k.roundoff))}${row("Total",money(k.total),1)}</div>`;
+  const totals=`<div style="margin-left:auto;max-width:${small?"100%":"300px"};margin-top:10px;font-size:${fs}">${row("Taxable value",money(k.txval))}${k.intra?row("CGST",money(k.camt))+row("SGST",money(k.samt)):row("IGST",money(k.iamt))}${d.rcm?row("Tax payable on reverse charge",money(k.tax)):""}${row("Round off",money(k.roundoff))}${row("Total",money(k.total),1)}${cur?row("Total in "+cur,cur+" "+(k.total/fxRate(d)).toLocaleString("en-IN",{minimumFractionDigits:2,maximumFractionDigits:2})):""}</div>`;
   const sign=`<div style="text-align:right;margin-top:${small?14:24}px">${b.stamp||b.signature?`<div style="display:flex;justify-content:flex-end;gap:10px;align-items:flex-end">${b.stamp?`<img src="${b.stamp}" alt="Company stamp" style="max-height:70px;opacity:.9">`:""}${b.signature?`<img src="${b.signature}" alt="Signature" style="max-height:56px;max-width:180px">`:""}</div>`:`<div style="height:40px"></div>`}<div>For ${h(b.name)}</div><div style="color:#6B7280;font-size:12px">${signatory()?h(signatory().name)+", ":""}Authorised signatory</div></div>`;
-  const foot=`<div style="margin-top:${small?10:18}px;padding-top:8px;border-top:1px solid #E5E7EB;color:#6B7280;font-size:11px;display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap"><span>${type==="quote"?"This quotation is not a tax invoice.":type==="proforma"?"This proforma is not a tax invoice; a tax invoice follows on supply.":"Computer-generated document."}</span>${web?`<span>${webLink.replace(/color:#fff/,"color:"+ac)}</span>`:""}</div>`;
+  const foot=`<div style="margin-top:${small?10:18}px;padding-top:8px;border-top:1px solid #E5E7EB;color:#6B7280;font-size:11px;display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap"><span>${type==="quote"?"This quotation is not a tax invoice.":type==="proforma"?"This proforma is not a tax invoice; a tax invoice follows on supply.":type==="so"?"Sales order: not a tax invoice.":type==="po"?"Purchase order: please quote this number on your bill.":type==="dc"?"Delivery challan: goods moved without sale; not a tax invoice.":"Computer-generated document."}</span>${web?`<span>${webLink.replace(/color:#fff/,"color:"+ac)}</span>`:""}</div>`;
   const extra=`<div style="font-size:12px;margin-top:10px;color:#374151">Amount in words: ${words(k.total)} Rupees only.${bankLine()?`<br>Bank: ${h(bankLine())}`:""}${(docAcc()?.upi||b.upi)?`<br>UPI: ${h(docAcc()?.upi||b.upi)}`:""}${d.notes?`<br>${h(d.notes)}`:""}${b.terms?`<br><b>Terms:</b> ${h(b.terms)}`:""}</div>`;
   let head;
   if(tpl==="modern")head=`<div style="background:${ac};color:#fff;padding:18px 20px;border-radius:6px 6px 0 0;display:flex;justify-content:space-between;gap:16px;align-items:flex-start;flex-wrap:nowrap"><div style="display:flex;gap:14px;align-items:flex-start;flex:1 1 0;min-width:0">${logo?`<div style="background:#fff;padding:6px;border-radius:6px">${logo}</div>`:""}<div style="font-size:12px;line-height:1.5">${bizLines}</div></div><div style="text-align:right;font-size:12px;line-height:1.5;flex:none"><div style="font-size:20px;font-weight:700;letter-spacing:.04em">${title}</div>${meta}</div></div><div style="display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap;padding:14px 4px 0;font-size:12px;line-height:1.5"><div>${pty}</div><div style="text-align:right">${supply}</div></div>`;
@@ -580,7 +584,7 @@ function tplThumb(t,on){const ac=db.biz.accent||"#C62828";const bar=(w,c,hh)=>`<
 
 /* ---------- look: theme, dark mode, section colours ---------- */
 const SEC_COL={sales:"#16A34A",purch:"#EA580C",bank:"#0D9488",tax:"#2563EB",masters:"#7C3AED",admin:"#64748B"};
-const ROUTE_SEC={sales:"sales",invoice:"sales",quote:"sales",proforma:"sales",purchases:"purch",bill:"purch",bank:"bank",expenses:"bank",ledgers:"bank",gst:"tax",gstacct:"tax",itr:"tax",parties:"masters",items:"masters",check:"masters",reports:"admin",settings:"admin",profile:"admin",statement:"masters",access:"admin",cn:"sales",sdn:"sales",pdn:"purch",books:"masters"};
+const ROUTE_SEC={sales:"sales",invoice:"sales",quote:"sales",proforma:"sales",purchases:"purch",bill:"purch",bank:"bank",expenses:"bank",ledgers:"bank",gst:"tax",gstacct:"tax",itr:"tax",parties:"masters",items:"masters",check:"masters",reports:"admin",settings:"admin",profile:"admin",statement:"masters",access:"admin",cn:"sales",sdn:"sales",pdn:"purch",books:"masters",so:"sales",dc:"sales",po:"purch"};
 let prefs={mode:"auto",theme:"igri",sections:true};try{Object.assign(prefs,JSON.parse(localStorage.getItem("igri-ams-prefs")||"{}"));}catch(e){}
 const darkMQ=window.matchMedia?matchMedia("(prefers-color-scheme: dark)"):null;
 function applyLook(){const d=document.documentElement;d.dataset.theme=prefs.theme;d.dataset.mode=prefs.mode==="auto"?(darkMQ&&darkMQ.matches?"dark":"light"):prefs.mode;}
@@ -591,7 +595,7 @@ const secColor=r=>prefs.sections&&ROUTE_SEC[r]?SEC_COL[ROUTE_SEC[r]]:"var(--pri)
 /* ---------- navigation ---------- */
 const NAV=[["home","Home"],["dashboard","Dashboard"],["sales","Sales"],["purchases","Purchases"],["bank","Bank Inbox"],["expenses","Expenses"],["parties","Parties"],["items","Items and services"],["ledgers","Ledgers and accounts"],["books","Accounting"],["reports","Reports"],["G","COMPLIANCE"],["gstacct","My GST account"],["gst","GST returns"],["itr","Income tax"],["G","ADMIN"],["profile","Company profile"],["access","Users and access"],["settings","Settings"]];
 let route="home",arg=null,ui={salesTab:"All",gstMonth:null,bankAcc:null};
-function go(r,a){if(["invoice","bill","quote","proforma","cn","sdn","pdn"].includes(r))draft=null;route=r;arg=a??null;location.hash=r+(a?"/"+a:"");render();window.scrollTo(0,0);}
+function go(r,a){if(["invoice","bill","quote","proforma","cn","sdn","pdn","so","dc","po"].includes(r))draft=null;route=r;arg=a??null;location.hash=r+(a?"/"+a:"");render();window.scrollTo(0,0);}
 function renderSide(){
   const pending=db.bankLines.filter(b=>b.status==="new").length;
   document.getElementById("side").innerHTML=`<div class="logo"><b>AMS</b><div><div style="color:#fff;font-weight:700;font-size:16px">IGRI AMS</div><div style="color:var(--side-mute);font-size:12px">${window.AMS_STATUS?window.AMS_STATUS():"Saved in this browser · works offline"}</div></div></div>`+companySwitcher()+
@@ -607,8 +611,8 @@ function render(){
   const real=db;if(secOn()&&!can("hiddenacc"))db=maskedDb(real);
   try{
     renderSide();
-    let V={home:viewHome,dashboard:viewDash,sales:viewSales,invoice:viewInvoiceForm,purchases:viewPurchases,bill:viewBillForm,bank:viewBank,expenses:viewExpenses,parties:viewParties,check:viewCheck,quote:()=>viewQuoteForm("quote"),proforma:()=>viewQuoteForm("proforma"),gstacct:viewGstAcct,items:viewItems,ledgers:viewLedgers,reports:viewReports,gst:viewGst,itr:viewItr,settings:viewSettings,profile:viewProfile,statement:viewStatement,access:viewAccess,cn:()=>viewNoteForm("cn"),sdn:()=>viewNoteForm("sdn"),pdn:()=>viewNoteForm("pdn"),books:viewBooks}[route]||viewDash;
-    if(!canRoute(route,arg))V=()=>`<div class="card" style="max-width:620px;margin:40px auto"><h1>Not open to your login</h1><p>${route==="settings"?"Settings are kept for the owner.":["invoice","bill","quote","proforma","cn","sdn","pdn"].includes(route)&&arg?"Your login adds new entries but cannot change saved ones. Ask the accounts head if something needs correcting, or for time-limited access.":"The owner or the accounts head has not opened this section to your login. They can give you access for a limited time."}</p><button class="btn" onclick="go('home')">Back to Home</button></div>`;
+    let V={home:viewHome,dashboard:viewDash,sales:viewSales,invoice:viewInvoiceForm,purchases:viewPurchases,bill:viewBillForm,bank:viewBank,expenses:viewExpenses,parties:viewParties,check:viewCheck,quote:()=>viewQuoteForm("quote"),proforma:()=>viewQuoteForm("proforma"),gstacct:viewGstAcct,items:viewItems,ledgers:viewLedgers,reports:viewReports,gst:viewGst,itr:viewItr,settings:viewSettings,profile:viewProfile,statement:viewStatement,access:viewAccess,cn:()=>viewNoteForm("cn"),sdn:()=>viewNoteForm("sdn"),pdn:()=>viewNoteForm("pdn"),books:viewBooks,so:()=>viewQuoteForm("so"),dc:()=>viewQuoteForm("dc"),po:()=>viewQuoteForm("po")}[route]||viewDash;
+    if(!canRoute(route,arg))V=()=>`<div class="card" style="max-width:620px;margin:40px auto"><h1>Not open to your login</h1><p>${route==="settings"?"Settings are kept for the owner.":["invoice","bill","quote","proforma","cn","sdn","pdn","so","dc","po"].includes(route)&&arg?"Your login adds new entries but cannot change saved ones. Ask the accounts head if something needs correcting, or for time-limited access.":"The owner or the accounts head has not opened this section to your login. They can give you access for a limited time."}</p><button class="btn" onclick="go('home')">Back to Home</button></div>`;
     else if(route==="home"&&secOn()&&!can("dashboard"))V=viewHomeEntry;
     const mn=document.getElementById("main");mn.style.setProperty("--sec",secColor(route));mn.innerHTML=`<div class="band" aria-hidden="true"></div>`+ban+V();
     pruneButtons(mn);pruneButtons(document.getElementById("side"));
@@ -693,39 +697,48 @@ function invTable(list,compact){
 function viewSales(){
   const tabs=["All","Unpaid","Overdue","Part paid","Paid"];const list=[...db.invoices].sort((a,b)=>b.date.localeCompare(a.date)).filter(i=>ui.salesTab==="All"||invStatus(i)===ui.salesTab);
   const tot=s=>db.invoices.filter(i=>s==="All"||invStatus(i)===s).reduce((a,i)=>a+calc(i).total,0);
-  const dt=ui.salesDoc||"inv";const seg=`<div class="tabs" role="tablist">${[["inv","Tax invoices"],["quote","Quotations"],["proforma","Proforma invoices"],["cn","Credit notes"],["sdn","Debit notes"]].map(([k,l])=>`<button class="tab ${dt===k?"on":""}" onclick="ui.salesDoc='${k}';render()">${l}</button>`).join("")}</div>`;
+  const dt=ui.salesDoc||"inv";const seg=`<div class="tabs" role="tablist">${[["inv","Invoices"],["quote","Quotations"],["proforma","Proforma"],["so","Sales orders"],["dc","Delivery challans"],["cn","Credit notes"],["sdn","Debit notes"],["rec","Recurring"],["rfd","Refunds"],["tdsv","TDS vouchers"]].map(([k,l])=>`<button class="tab ${dt===k?"on":""}" onclick="ui.salesDoc='${k}';render()">${l}</button>`).join("")}</div>`;
   if(isNote(dt))return notesPage(dt,seg);
-  if(dt!=="inv"){const ql=db.quotes.filter(q=>q.docType===dt).sort((a,b)=>b.date.localeCompare(a.date));const nm=dt==="quote"?"quotation":"proforma invoice";
-    return `<div class="top"><div><div class="sub">Sales</div><h1>${dt==="quote"?"Quotations":"Proforma invoices"}</h1></div><button class="btn pri" onclick="go('${dt}')">+ New ${nm}</button></div>${seg}
-<div class="card flush">${ql.length?`<table class="t"><thead><tr><th>No.</th><th>Party</th><th>Date</th><th>Valid till</th><th class="n">Amount</th><th>Status</th><th></th></tr></thead><tbody>${ql.map(q=>`<tr><td>${h(q.no)}</td><td>${h(party(q.partyId).name)}</td><td>${fmtDate(q.date)}</td><td>${fmtDate(q.due)}</td><td class="n">${money(calc(q).total)}</td><td>${q.converted?'<span class="chip c-ok">Invoiced</span>':q.due<today()?'<span class="chip c-mute">Expired</span>':'<span class="chip c-info">Open</span>'}</td><td style="white-space:nowrap"><button class="btn sm" onclick="App.viewDoc('${dt}','${q.id}')">View</button> ${q.converted?"":`<button class="btn sm" onclick="App.convertQuote('${q.id}')">Convert to invoice</button>`}</td></tr>`).join("")}</tbody></table>`:`<div class="empty">No ${nm}s yet. They don't count in GST returns or ledgers until converted to a tax invoice.</div>`}</div>`;}
-  return `<div class="top"><div><div class="sub">Sales</div><h1>Tax invoices</h1></div><button class="btn pri" onclick="go('invoice')">+ New invoice</button></div>${seg}
+  if(dt==="rec")return recurPage(seg);if(dt==="rfd")return refundPage(seg,"sale");if(dt==="tdsv")return tdsPage(seg);
+  if(PREDOC[dt])return preDocPage(dt,seg);
+  return `<div class="top"><div><div class="sub">Sales</div><h1>Invoices</h1></div><button class="btn pri" onclick="go('invoice')">+ New invoice</button></div>${seg}
 <div class="tabs">${tabs.map(t=>`<button class="tab ${ui.salesTab===t?"on":""}" onclick="ui.salesTab='${t}';render()">${t} · ${money0(tot(t))}</button>`).join("")}</div>
 <div class="card flush">${invTable(list)}</div>
-<div class="note">Coming next in Sales: export invoices, delivery challans, recurring invoices, sales orders and job work.</div>`;
+<div class="note">Bills of supply and export invoices are made here too: choose the invoice type on the new invoice form.</div>`;
 }
 let draft=null;
 function newDraft(kind){const sale=kind!=="bill";const p=db.parties.find(x=>sale?x.type!=="vendor":x.type!=="customer");return{kind,id:null,no:"",date:today(),due:addDays(today(),kind==="inv"?30:15),partyId:p?.id||"",pos:p?.state||db.biz.state,lines:[{itemId:"",desc:"",hsn:"",uqc:"OTH",qty:1,rate:0,gst:18,disc:0}],tdsRate:p?.tdsRate||0,rcm:false,itc:true,capital:false,notes:"",project:""};}
 function docForm(kind){
-  const isInv=kind!=="bill"&&kind!=="pdn";const note=isNote(kind);const kindName={inv:"tax invoice",quote:"quotation",proforma:"proforma invoice",bill:"purchase bill",cn:"credit note",sdn:"debit note",pdn:"purchase debit note"}[kind];
+  const isInv=!["bill","pdn","po"].includes(kind);const note=isNote(kind);const kindName={inv:{tax:"tax invoice",bos:"bill of supply",exp:"export invoice"}[draft.invType||"tax"],quote:"quotation",proforma:"proforma invoice",bill:"purchase bill",cn:"credit note",sdn:"debit note",pdn:"purchase debit note",so:"sales order",dc:"delivery challan",po:"purchase order"}[kind];const exp=kind==="inv"&&draft.invType==="exp";
   const srcDocs=note?(isInv?db.invoices:db.bills).filter(x=>x.partyId===draft.partyId).sort((a,b)=>b.date.localeCompare(a.date)):[];const k=calc(draft);const parties=db.parties.filter(x=>isInv?x.type!=="vendor":x.type!=="customer");
   return `<div class="top"><div><div class="sub">${isInv?"Sales":"Purchases"} / ${kindName}</div><h1>${draft.id?"Edit":"New"} ${kindName}</h1>${draft.fromQuote?`<div class="sub">From quotation ${h(db.quotes.find(q=>q.id===draft.fromQuote)?.no||"")}</div>`:""}</div>
 <div class="row">${isInv?`<label class="sub row" for="d-tpl">Template <select id="d-tpl" class="inp" style="width:auto" onchange="draft.template=this.value">${TEMPLATES.map(([t,l])=>`<option value="${t}" ${(draft.template||(db.biz.templates&&db.biz.templates[kind])||db.biz.template||"classic")===t?"selected":""}>${l}</option>`).join("")}</select></label>`:""}<button class="btn" onclick="${note?`ui.${isInv?"salesDoc":"purDoc"}='${kind}';`:""}go('${isInv?"sales":"purchases"}')">Cancel</button><button class="btn pri" onclick="App.saveDoc()">Save</button></div></div>
 <div style="display:flex;flex-wrap:wrap;gap:16px;align-items:flex-start">
 <div style="display:flex;flex-direction:column;gap:16px;flex:3 1 640px;min-width:0">
 <div class="card f">
+${kind==="inv"?`<div><label for="d-itype">Invoice type</label><select id="d-itype" onchange="App.setInvType(this.value)">${INV_TYPES.map(([v,l])=>`<option value="${v}" ${(draft.invType||"tax")===v?"selected":""}>${l}</option>`).join("")}</select></div>`:""}
 <div style="grid-column:span 2"><label for="d-party">${isInv?"Customer":"Vendor"}</label><select id="d-party" onchange="this.value==='__new'?App.partyDlg(null,'${isInv?"customer":"vendor"}'):App.pickParty(this.value)"><option value="">Choose…</option><option value="__new">+ Add new ${isInv?"customer":"vendor"} by GSTIN</option>${parties.map(p=>`<option value="${p.id}" ${p.id===draft.partyId?"selected":""}>${h(p.name)}${p.gstin?" · "+p.gstin:""}</option>`).join("")}</select></div>
 ${draft.partyId?`<div style="grid-column:1/-1;margin-top:-4px" class="sub">Party check: ${verdictChip(checkVerdict(party(draft.partyId)))} <a href="#" onclick="event.preventDefault();go('check','${draft.partyId}')">See report</a></div>`:""}
-<div><label for="d-no">${isInv||note?"Number":"Vendor bill number"}</label><input id="d-no" value="${h(draft.no)}" placeholder="${isInv||note?"Auto: next in series":""}" onchange="draft.no=this.value"></div>
+<div><label for="d-no">${isInv||note||kind==="po"?"Number":"Vendor bill number"}</label><input id="d-no" value="${h(draft.no)}" placeholder="${isInv||note||kind==="po"?"Auto: next in series":""}" onchange="draft.no=this.value"></div>
 <div><label for="d-date">Date</label><input id="d-date" type="date" value="${draft.date}" onchange="draft.date=this.value"></div>
 ${note?`<div><label for="d-against">Against ${isInv?"invoice":"bill"}</label><select id="d-against" onchange="App.pickAgainst(this.value)"><option value="">${draft.partyId?"Not linked to one "+(isInv?"invoice":"bill"):"Choose the party first"}</option>${srcDocs.map(x=>`<option value="${x.id}" ${x.id===(draft.invId||draft.billId)?"selected":""}>${h(x.no)} · ${fmtDate(x.date)} · ${money(calc(x).total)}</option>`).join("")}</select></div>
 <div><label for="d-reason">Reason</label><select id="d-reason" onchange="draft.reason=this.value">${NOTE_REASONS.map(r=>`<option ${r===draft.reason?"selected":""}>${r}</option>`).join("")}</select></div>`:""}
-${isInv&&!note?`<div><label for="d-due">${kind==="inv"?"Due date":"Valid till"}</label><input id="d-due" type="date" value="${draft.due}" onchange="draft.due=this.value"></div>`:""}
+${kind==="dc"?`<div><label for="d-dctype">Challan for</label><select id="d-dctype" onchange="draft.dcType=this.value">${DC_TYPES.map(t=>`<option ${t===draft.dcType?"selected":""}>${t}</option>`).join("")}</select></div><div><label for="d-veh">Vehicle number</label><input id="d-veh" value="${h(draft.vehicle||"")}" onchange="draft.vehicle=this.value.toUpperCase()"></div>`:""}
+${exp?`<div><label for="d-cur">Currency</label><select id="d-cur" onchange="draft.cur=this.value;App.redraw()">${CURRENCIES.map(([c,n])=>`<option value="${c}" ${(draft.cur||"USD")===c?"selected":""}>${c} · ${n}</option>`).join("")}</select></div>
+<div><label for="d-fx">Exchange rate (₹ for 1 ${h(draft.cur||"USD")})</label><input id="d-fx" type="number" step="any" value="${h(draft.fxRate||"")}" placeholder="Customs notified or bank rate" onchange="draft.fxRate=+this.value;App.redraw()"></div>
+<div><label for="d-exptype">Export type</label><select id="d-exptype" onchange="draft.expType=this.value;App.redraw()"><option value="WOPAY" ${draft.expType!=="WPAY"?"selected":""}>Under LUT, without IGST</option><option value="WPAY" ${draft.expType==="WPAY"?"selected":""}>With payment of IGST (refund later)</option></select></div>
+<div><label for="d-lut">LUT ARN</label><input id="d-lut" value="${h(draft.lut||"")}" onchange="draft.lut=this.value.toUpperCase()"></div>
+<div><label for="d-country">Country of destination</label><input id="d-country" value="${h(draft.country||"")}" onchange="draft.country=this.value"></div>
+<div><label for="d-port">Port code</label><input id="d-port" value="${h(draft.port||"")}" placeholder="e.g. INAMD4" onchange="draft.port=this.value.toUpperCase()"></div>
+<div><label for="d-sb">Shipping bill number</label><input id="d-sb" value="${h(draft.sbNo||"")}" onchange="draft.sbNo=this.value"></div>
+<div><label for="d-sbd">Shipping bill date</label><input id="d-sbd" type="date" value="${h(draft.sbDate||"")}" onchange="draft.sbDate=this.value"></div>`:""}
+${isInv&&!note&&kind!=="dc"?`<div><label for="d-due">${kind==="inv"?"Due date":PREDOC[kind]?.due||"Valid till"}</label><input id="d-due" type="date" value="${draft.due}" onchange="draft.due=this.value"></div>`:""}
 <div><label for="d-pos">Place of supply</label><select id="d-pos" onchange="draft.pos=this.value;App.redraw()">${Object.entries(STATES).map(([c,n])=>`<option value="${c}" ${c===draft.pos?"selected":""}>${c} – ${n}</option>`).join("")}</select></div>
 ${isInv&&!note?`<div><label for="d-proj">Project</label><input id="d-proj" value="${h(draft.project)}" onchange="draft.project=this.value"></div>
 <div><label for="d-tds">TDS client will deduct (%)</label><select id="d-tds" onchange="draft.tdsRate=+this.value;App.redraw()">${[0,0.1,1,2,5,10].map(r=>`<option ${+draft.tdsRate===r?"selected":""}>${r}</option>`).join("")}</select></div>`
 :note?(isInv?"":`<div><label><input type="checkbox" ${draft.itc!==false?"checked":""} onchange="draft.itc=this.checked" style="width:auto;height:auto"> Reverse the input tax credit claimed on this</label></div>`):`<div><label><input type="checkbox" ${draft.rcm?"checked":""} onchange="draft.rcm=this.checked;App.redraw()" style="width:auto;height:auto"> Reverse charge (RCM)</label><label><input type="checkbox" ${draft.itc!==false?"checked":""} onchange="draft.itc=this.checked" style="width:auto;height:auto"> Claim input tax credit</label><label><input type="checkbox" ${draft.capital?"checked":""} onchange="draft.capital=this.checked" style="width:auto;height:auto"> Capital asset</label></div>`}
 </div>
-<div class="card flush lines"><table class="t"><thead><tr><th style="min-width:180px">Item or service</th><th>HSN/SAC</th><th class="n">Qty</th><th class="n">Rate (₹)</th><th class="n">Disc %</th><th class="n">GST %</th><th class="n">Taxable (₹)</th><th></th></tr></thead><tbody>
+<div class="card flush lines"><table class="t"><thead><tr><th style="min-width:180px">Item or service</th><th>HSN/SAC</th><th class="n">Qty</th><th class="n">Rate (${exp?h(draft.cur||"USD"):"₹"})</th><th class="n">Disc %</th><th class="n">GST %</th><th class="n">Taxable (₹)</th><th></th></tr></thead><tbody>
 ${draft.lines.map((l,ix)=>`<tr><td><select onchange="App.pickItem(${ix},this.value)" aria-label="Item"><option value="">Type below or pick…</option>${db.items.map(it=>`<option value="${it.id}" ${it.id===l.itemId?"selected":""}>${h(it.name)}</option>`).join("")}</select><input style="margin-top:6px" value="${h(l.desc)}" placeholder="Description" aria-label="Description" onchange="draft.lines[${ix}].desc=this.value"></td>
 <td><input value="${h(l.hsn)}" style="width:80px" aria-label="HSN or SAC" onchange="draft.lines[${ix}].hsn=this.value"></td>
 <td><input type="number" step="any" value="${l.qty}" style="width:70px;text-align:right" aria-label="Quantity" onchange="draft.lines[${ix}].qty=+this.value;App.redraw()"></td>
@@ -741,25 +754,25 @@ ${draft.lines.map((l,ix)=>`<tr><td><select onchange="App.pickItem(${ix},this.val
 ${k.intra?`<div class="sumrow"><span>CGST</span><span>${money(k.camt)}</span></div><div class="sumrow"><span>SGST</span><span>${money(k.samt)}</span></div>`:`<div class="sumrow"><span>IGST</span><span>${money(k.iamt)}</span></div>`}
 ${draft.rcm?`<div class="note warn">Reverse charge: the vendor charges no GST. You pay ${money(k.tax)} in cash in GSTR-3B and can claim it back as ITC.</div>`:""}
 <div class="sumrow"><span>Round off</span><span>${money(k.roundoff)}</span></div>
-<div class="sumrow b"><span>Total</span><span>${money(k.total)}</span></div>
+<div class="sumrow b"><span>Total</span><span>${money(k.total)}</span></div>${exp?`<div class="sumrow"><span>Total in ${h(draft.cur||"USD")}</span><span>${+draft.fxRate>0?(k.total/draft.fxRate).toLocaleString("en-IN",{minimumFractionDigits:2,maximumFractionDigits:2}):"Enter the exchange rate"}</span></div>`:""}${draft.invType==="bos"&&kind==="inv"?`<div class="note">Bill of supply: no GST is charged. Use it for exempt or nil-rated supplies, or if you are under the composition scheme.</div>`:""}${exp&&draft.expType!=="WPAY"?`<div class="note">Zero-rated export under LUT: no IGST charged. Keep your LUT valid for this financial year.</div>`:""}
 ${kind==="inv"&&k.tds?`<div class="sumrow sub"><span>Less TDS by client (${draft.tdsRate}% of taxable)</span><span>${money(k.tds)}</span></div><div class="sumrow"><b>Expected in bank</b><b>${money(k.total-k.tds)}</b></div>`:""}
 <p class="sub">${k.intra?"Same state as your GSTIN: CGST + SGST.":"Different state: IGST."} ${words(k.total)} Rupees only.</p></div>
 </div>`;
 }
 function viewInvoiceForm(){if(window.__pending){draft=window.__pending;window.__pending=null;}if(!draft||draft.kind!=="inv"||(arg&&draft.id!==arg)){draft=arg?{...JSON.parse(JSON.stringify(db.invoices.find(i=>i.id===arg))),kind:"inv"}:newDraft("inv");}return docForm("inv");}
-function viewQuoteForm(kind){if(!draft||draft.kind!==kind||(arg&&draft.id!==arg)){draft=arg?{...JSON.parse(JSON.stringify(db.quotes.find(i=>i.id===arg))),kind}:newDraft(kind);}return docForm(kind);}
+function viewQuoteForm(kind){if(!draft||draft.kind!==kind||(arg&&draft.id!==arg)){draft=arg?{...JSON.parse(JSON.stringify(db.quotes.find(i=>i.id===arg))),kind}:{...newDraft(kind==="po"?"bill":kind),kind};if(kind==="dc"&&!draft.dcType){draft.dcType=DC_TYPES[0];draft.due="";}}return docForm(kind);}
 
 /* ---------- purchases ---------- */
 function viewPurchases(){
-  const pd=ui.purDoc||"bill";const seg=`<div class="tabs" role="tablist">${[["bill","Purchase bills"],["pdn","Debit notes"]].map(([k,l])=>`<button class="tab ${pd===k?"on":""}" onclick="ui.purDoc='${k}';render()">${l}</button>`).join("")}</div>`;
-  if(pd==="pdn")return notesPage("pdn",seg);
+  const pd=ui.purDoc||"bill";const seg=`<div class="tabs" role="tablist">${[["bill","Purchase bills"],["po","Purchase orders"],["pdn","Debit notes"],["vrf","Vendor refunds"]].map(([k,l])=>`<button class="tab ${pd===k?"on":""}" onclick="ui.purDoc='${k}';render()">${l}</button>`).join("")}</div>`;
+  if(pd==="pdn")return notesPage("pdn",seg);if(pd==="po")return preDocPage("po",seg);if(pd==="vrf")return refundPage(seg,"purchase");
   const list=[...db.bills].sort((a,b)=>b.date.localeCompare(a.date));
   return `<div class="top"><div><div class="sub">Purchases</div><h1>Purchase bills</h1></div><button class="btn pri" onclick="go('bill')">+ Purchase bill</button></div>${seg}
 <div class="card flush">${list.length?`<table class="t"><thead><tr><th>Bill no.</th><th>Vendor</th><th>Date</th><th>Type</th><th class="n">Amount</th><th class="n">ITC</th><th>Status</th><th></th></tr></thead><tbody>${list.map(b=>{const k=calc(b);const bal=r2(k.total-billPaid(b));const p=party(b.partyId);return `<tr><td>${h(b.no)}</td><td>${h(p.name)}${p.msme?' <span class="chip c-info">MSME</span>':""}</td><td>${fmtDate(b.date)}</td><td>${b.rcm?'<span class="chip c-warn">RCM</span>':"Regular"}</td><td class="n">${money(k.total)}</td><td class="n">${b.itc===false?"—":money(k.tax)}</td><td>${statusChip(billStatus(b))}</td><td style="white-space:nowrap"><button class="btn sm" onclick="App.viewDoc('bill','${b.id}')">View</button> <button class="btn sm" onclick="go('bill','${b.id}')">Edit</button> ${bal>0.5?`<button class="btn sm" onclick="App.payDlg('${b.id}')">Pay</button>`:""}</td></tr>`;}).join("")}</tbody></table>`:`<div class="empty">No purchase bills yet.</div>`}</div>
 ${msmeWarn()}`;
 }
 function msmeWarn(){const late=db.bills.filter(b=>party(b.partyId).msme&&billStatus(b)!=="Paid"&&addDays(b.date,45)<today());return late.length?`<div class="note warn">${late.length} MSME bill(s) unpaid for more than 45 days. Under Section 43B(h) these costs are disallowed in your income tax return until paid.</div>`:`<div class="note">MSME vendors are flagged. AMS warns before the 45-day payment limit so the cost is not disallowed in your ITR.</div>`;}
-function viewBillForm(){if(!draft||draft.kind!=="bill"||(arg&&draft.id!==arg)){draft=arg?{...JSON.parse(JSON.stringify(db.bills.find(i=>i.id===arg))),kind:"bill"}:newDraft("bill");}return docForm("bill");}
+function viewBillForm(){if(window.__pending&&window.__pending.kind==="bill"){draft=window.__pending;window.__pending=null;}if(!draft||draft.kind!=="bill"||(arg&&draft.id!==arg)){draft=arg?{...JSON.parse(JSON.stringify(db.bills.find(i=>i.id===arg))),kind:"bill"}:newDraft("bill");}return docForm("bill");}
 
 /* ---------- bank inbox ---------- */
 function viewBank(){
@@ -860,12 +873,15 @@ ${issues.length?`<div class="note warn"><b>Fix before filing:</b><br>${issues.ma
 <tr><td>4A · B2B invoices</td><td class="n">${s.b2b.n}</td><td class="n">${money(s.b2b.tx).slice(1)}</td><td class="n">${money(s.b2b.tax).slice(1)}</td></tr>
 <tr><td>5 · B2C large (inter-state above ₹1 lakh)</td><td class="n">${s.b2cl.n}</td><td class="n">${money(s.b2cl.tx).slice(1)}</td><td class="n">${money(s.b2cl.tax).slice(1)}</td></tr>
 <tr><td>7 · B2C small</td><td class="n">${s.b2cs.n}</td><td class="n">${money(s.b2cs.tx).slice(1)}</td><td class="n">${money(s.b2cs.tax).slice(1)}</td></tr>
+<tr><td>6A · Exports</td><td class="n">${s.exp.n}</td><td class="n">${money(s.exp.tx).slice(1)}</td><td class="n">${money(s.exp.tax).slice(1)}</td></tr>
+<tr><td>8 · Nil-rated and exempt (bills of supply)</td><td class="n">${s.nil.n}</td><td class="n">${money(s.nil.tx).slice(1)}</td><td class="n">—</td></tr>
+<tr><td>9B · Credit and debit notes</td><td class="n">${s.cdn.n}</td><td class="n">${money(s.cdn.tx).slice(1)}</td><td class="n">${money(s.cdn.tax).slice(1)}</td></tr>
 <tr><td>12 · HSN summary (B2B tab / B2C tab)</td><td class="n">${g1.hsnB.length} / ${g1.hsnC.length} rows</td><td class="n"></td><td class="n"></td></tr>
 <tr><td>13 · Documents issued</td><td class="n">${g1.invs.length}</td><td class="n"></td><td class="n"></td></tr></tbody>
 <tfoot><tr><td>Total</td><td class="n">${s.all.n}</td><td class="n">${money(s.all.tx).slice(1)}</td><td class="n">${money(s.all.tax).slice(1)}</td></tr></tfoot></table>
 <div class="row" style="padding:14px"><button class="btn pri" onclick="App.fileOnline('GSTR-1')" ${issues.length?"disabled":""}>File GSTR-1 online</button><button class="btn" onclick="App.dlGstr1()">Download GSTR-1 JSON (backup)</button></div></div>
 <div class="card"><h2 style="margin-bottom:8px">GSTR-3B</h2>
-<div class="sumrow"><span>3.1(a) Outward taxable</span><span>${money(g3.outTx)}</span></div>
+<div class="sumrow"><span>3.1(a) Outward taxable</span><span>${money(g3.outTx)}</span></div>${g3.zeroTx?`<div class="sumrow"><span>3.1(b) Zero-rated (exports)</span><span>${money(g3.zeroTx)}</span></div>`:""}${g3.nilTx?`<div class="sumrow"><span>3.1(c) Nil-rated and exempt</span><span>${money(g3.nilTx)}</span></div>`:""}
 <div class="sumrow sub"><span>Output IGST</span><span>${money(g3.L.i)}</span></div><div class="sumrow sub"><span>Output CGST</span><span>${money(g3.L.c)}</span></div><div class="sumrow sub"><span>Output SGST</span><span>${money(g3.L.s)}</span></div>
 <div class="sumrow"><span>3.1(d) Reverse charge tax</span><span>${money(g3.RC.i+g3.RC.c+g3.RC.s)}</span></div>
 <div class="sumrow"><span>4A Input tax credit</span><span>${money(g3.C.i+g3.C.c+g3.C.s)}</span></div>
@@ -1159,7 +1175,7 @@ const ROLES={owner:{label:"Owner",rank:3},head:{label:"Accounts head",rank:2},en
 const SECTIONS=[["dashboard","Dashboard and money totals"],["sales","Sales"],["purchases","Purchases"],["bank","Bank Inbox"],["expenses","Expenses"],["parties","Parties"],["items","Items and services"],["ledgers","Ledgers and accounts"],["reports","Reports"],["gstacct","My GST account"],["gst","GST returns"],["itr","Income tax"],["profile","Company profile"]];
 const SPECIAL=[["edit","Change saved entries"],["hiddenacc","See hidden cash and bank accounts"]];
 const KEY_LABEL=Object.fromEntries([...SECTIONS,...SPECIAL,["settings","Settings"]]);
-const ROUTE_SEC_KEY={home:"home",dashboard:"dashboard",sales:"sales",invoice:"sales",quote:"sales",proforma:"sales",purchases:"purchases",bill:"purchases",bank:"bank",expenses:"expenses",parties:"parties",check:"parties",statement:"parties",items:"items",ledgers:"ledgers",reports:"reports",gstacct:"gstacct",gst:"gst",itr:"itr",profile:"profile",settings:"settings",access:"access",cn:"sales",sdn:"sales",pdn:"purchases",books:"ledgers"};
+const ROUTE_SEC_KEY={home:"home",dashboard:"dashboard",sales:"sales",invoice:"sales",quote:"sales",proforma:"sales",purchases:"purchases",bill:"purchases",bank:"bank",expenses:"expenses",parties:"parties",check:"parties",statement:"parties",items:"items",ledgers:"ledgers",reports:"reports",gstacct:"gstacct",gst:"gst",itr:"itr",profile:"profile",settings:"settings",access:"access",cn:"sales",sdn:"sales",pdn:"purchases",books:"ledgers",so:"sales",dc:"sales",po:"purchases"};
 const ENTRY_DEFAULT=["sales","purchases","expenses","parties","items"];
 const GRANT_HOURS=[[1,"1 hour"],[5,"5 hours"],[24,"1 day (the most allowed)"]];
 const IDLE_LOCK_MIN=20;
@@ -1179,7 +1195,7 @@ function can(key,withGrants=true){
   if(who.role==="head"){if(key==="hiddenacc")return granted;return true;}
   if(key==="edit"||key==="hiddenacc")return granted;
   return (s.entrySections||ENTRY_DEFAULT).includes(key)||granted;}
-function canRoute(r,a){const k=ROUTE_SEC_KEY[r]||r;if(!can(k))return false;if(["invoice","bill","quote","proforma","cn","sdn","pdn"].includes(r)&&a&&!can("edit"))return false;return true;}
+function canRoute(r,a){const k=ROUTE_SEC_KEY[r]||r;if(!can(k))return false;if(["invoice","bill","quote","proforma","cn","sdn","pdn","so","dc","po"].includes(r)&&a&&!can("edit"))return false;return true;}
 async function hashPw(pw,salt){const enc=new TextEncoder();const key=await crypto.subtle.importKey("raw",enc.encode(pw),"PBKDF2",false,["deriveBits"]);
   const bits=await crypto.subtle.deriveBits({name:"PBKDF2",salt:enc.encode(salt),iterations:150000,hash:"SHA-256"},key,256);return [...new Uint8Array(bits)].map(b=>b.toString(16).padStart(2,"0")).join("");}
 const newSalt=()=>[...crypto.getRandomValues(new Uint8Array(16))].map(b=>b.toString(16).padStart(2,"0")).join("");
@@ -1277,7 +1293,7 @@ const SEC_ACTIONS={
 };
 /* Which actions each login may run. Anything not listed follows the screen it sits on. */
 const ACTION_RULE={owner:["setLock","clearLock","addCompany","delCompany","deleteCurrent","purgeBiz","purgeBizGo","restoreBiz","exportAll","exportOne","restore","doImport","listedDemo","setupBlank","saveBrand","setTpl","uploadImg","removeImg","bankDlg","bankOnDocs","branchDlg","delBranch","constChanged","applyListed","fetchListed","saveBiz","gstSendOtp","gstVerify","gstDisconnect","previewTpl"],
-  head:["coaDlg","journalDlg","saveJournal","reverseJournal","personDlg","delPerson","adviserDlg","delAdviser","fileOnline","markFiled","addAccount","advanceDlg","userDlg","resetPw","toggleUser","toggleEntry","grant","revoke","redrawGrant"],
+  head:["recurDlg","toggleRecur","refundDlg","tdsDlg","coaDlg","journalDlg","saveJournal","reverseJournal","personDlg","delPerson","adviserDlg","delAdviser","fileOnline","markFiled","addAccount","advanceDlg","userDlg","resetPw","toggleUser","toggleEntry","grant","revoke","redrawGrant"],
   edit:["ignore"]};
 const ACTION_LABEL={saveJournal:"Saved a journal entry",reverseJournal:"Reversed a journal entry",saveDoc:"Saved a document",saveReceipt:"Recorded a receipt",savePay:"Recorded a payment",saveExpense:"Saved an expense",saveParty:"Saved a party",saveItem:"Saved an item",convertQuote:"Converted a quotation",post:"Posted a bank line",postAll:"Posted bank lines",choose:"Matched a bank line",ignore:"Ignored a bank line",importFile:"Imported a bank statement",markFiled:"Marked a return filed",fileOnline:"Filed a return",exportAll:"Exported all businesses",exportOne:"Exported this business",doImport:"Imported books",restoreBiz:"Restored a business",saveBiz:"Changed business details",bankDlg:"Changed a bank account",importMastersFile:"Imported parties or items"};
 function guardApp(){
@@ -1514,6 +1530,60 @@ const ACC_ACTIONS={
   clearLock(){ask("Remove the lock? Entries before the old lock date can then be changed again.",[],()=>{const old=db.lockDate;db.lockDate="";if(typeof logAct==="function")logAct("Removed book lock","was "+fmtDate(old));save();render();},"Remove lock");},
 };
 
+/* ---------- orders, challans, export and bill of supply, recurring invoices, refunds, TDS vouchers ---------- */
+const PREDOC={quote:{name:"quotation",list:"Quotations",side:"sale",due:"Valid till",to:"tax invoice"},proforma:{name:"proforma invoice",list:"Proforma invoices",side:"sale",due:"Valid till",to:"tax invoice"},
+  so:{name:"sales order",list:"Sales orders",side:"sale",due:"Deliver by",to:"tax invoice"},dc:{name:"delivery challan",list:"Delivery challans",side:"sale",due:"",to:"tax invoice"},
+  po:{name:"purchase order",list:"Purchase orders",side:"purchase",due:"Deliver by",to:"purchase bill"}};
+const DC_TYPES=["Supply on approval","Job work","Supply of liquid gas (quantity unknown)","Goods sent for exhibition or testing","Transfer between own branches","Other"];
+const CURRENCIES=[["USD","US dollar"],["EUR","Euro"],["GBP","Pound sterling"],["AED","UAE dirham"],["SGD","Singapore dollar"],["AUD","Australian dollar"],["CAD","Canadian dollar"],["JPY","Japanese yen"],["CNY","Chinese yuan"],["SAR","Saudi riyal"],["NPR","Nepalese rupee"],["BTN","Bhutanese ngultrum"],["BDT","Bangladeshi taka"],["LKR","Sri Lankan rupee"]];
+const INV_TYPES=[["tax","Tax invoice"],["bos","Bill of supply (no GST)"],["exp","Export invoice"]];
+const invTitle=d=>d.invType==="bos"?"BILL OF SUPPLY":d.invType==="exp"?"EXPORT INVOICE":"TAX INVOICE";
+const fxRate=d=>d&&d.invType==="exp"&&+d.fxRate>0?+d.fxRate:1;
+function preDocPage(dt,seg){const P=PREDOC[dt];const ql=db.quotes.filter(q=>q.docType===dt).sort((a,b)=>b.date.localeCompare(a.date));const sale=P.side==="sale";
+  const done=sale?"Invoiced":"Billed";
+  return `<div class="top"><div><div class="sub">${sale?"Sales":"Purchases"}</div><h1>${P.list}</h1></div><button class="btn pri" onclick="go('${dt}')">+ New ${P.name}</button></div>${seg}
+<div class="card flush">${ql.length?`<table class="t"><thead><tr><th>No.</th><th>Party</th><th>Date</th>${P.due?`<th>${P.due}</th>`:"<th>Type</th>"}<th class="n">Amount</th><th>Status</th><th></th></tr></thead><tbody>${ql.map(q=>`<tr><td>${h(q.no)}</td><td>${h(party(q.partyId).name)}</td><td>${fmtDate(q.date)}</td><td>${P.due?fmtDate(q.due):h(q.dcType||"")}</td><td class="n">${money(calc(q).total)}</td><td>${q.converted?`<span class="chip c-ok">${done}</span>`:q.due&&P.due&&q.due<today()&&dt!=="so"&&dt!=="po"?'<span class="chip c-mute">Expired</span>':'<span class="chip c-info">Open</span>'}</td><td style="white-space:nowrap"><button class="btn sm" onclick="App.viewDoc('${dt}','${q.id}')">View</button> ${q.converted?"":`<button class="btn sm" onclick="App.convertQuote('${q.id}')">Convert to ${P.to}</button>`}</td></tr>`).join("")}</tbody></table>`:`<div class="empty">No ${P.name}s yet. They don't count in GST returns or the books until converted to a ${P.to}.</div>`}</div>
+${dt==="dc"?`<div class="note">A delivery challan goes with goods that move without a sale yet (on approval, job work, between branches). Convert it to a tax invoice when the sale happens.</div>`:""}`;}
+
+/* recurring invoices: due copies are made when AMS opens */
+function runRecurring(){if(!db.biz||!db.recurring||!db.recurring.length)return 0;let made=0;const t=today();
+  db.recurring.filter(r=>r.active).forEach(r=>{const src=db.invoices.find(i=>i.id===r.invId);if(!src){r.active=false;return;}let guard=0;
+    while(r.next<=t&&(!r.until||r.next<=r.until)&&guard++<36){if(isLocked(r.next)){r.next=stepDate(r.next,r.freq);continue;}
+      const d=JSON.parse(JSON.stringify(src));const gap=src.due?Math.round((new Date(src.due)-new Date(src.date))/864e5):30;
+      Object.assign(d,{id:uid(),no:nextNo(d.invType==="bos"?"bos":d.invType==="exp"?"xinv":"inv"),date:r.next,due:addDays(r.next,gap),recurring:r.id,fromQuote:null,template:src.template});delete d.irn;
+      db.invoices.push(d);r.made=(r.made||0)+1;r.last=r.next;made++;r.next=stepDate(r.next,r.freq);}
+    if(r.until&&r.next>r.until)r.active=false;});
+  if(made)save();return made;}
+function stepDate(d,f){const x=new Date(d+"T00:00:00");const m={monthly:1,quarterly:3,halfyearly:6,yearly:12}[f]||1;const day=x.getDate();x.setDate(1);x.setMonth(x.getMonth()+m);const last=new Date(x.getFullYear(),x.getMonth()+1,0).getDate();x.setDate(Math.min(day,last));return x.getFullYear()+"-"+String(x.getMonth()+1).padStart(2,"0")+"-"+String(x.getDate()).padStart(2,"0");}
+const FREQ={monthly:"Every month",quarterly:"Every 3 months",halfyearly:"Every 6 months",yearly:"Every year"};
+function recurPage(seg){const R=db.recurring||[];
+  return `<div class="top"><div><div class="sub">Sales</div><h1>Recurring invoices</h1></div></div>${seg}
+<div class="card flush">${R.length?`<table class="t"><thead><tr><th>Customer</th><th>Based on</th><th>Repeats</th><th>Next</th><th>Until</th><th class="n">Amount</th><th class="n">Made</th><th>Status</th><th></th></tr></thead><tbody>${R.map(r=>{const s=db.invoices.find(i=>i.id===r.invId);return `<tr><td>${h(s?party(s.partyId).name:"")}</td><td>${h(s?.no||"")}</td><td>${FREQ[r.freq]}</td><td>${r.active?fmtDate(r.next):"—"}</td><td>${r.until?fmtDate(r.until):"No end"}</td><td class="n">${s?money(calc(s).total):""}</td><td class="n">${r.made||0}</td><td>${r.active?'<span class="chip c-ok">Active</span>':'<span class="chip c-mute">Stopped</span>'}</td><td><button class="btn sm" onclick="App.toggleRecur('${r.id}')">${r.active?"Stop":"Restart"}</button></td></tr>`;}).join("")}</tbody></table>`:`<div class="empty">No recurring invoices. Open any invoice and choose "Repeat this invoice" for monthly retainers, AMC or rent.</div>`}</div>
+<div class="note">On each due date AMS makes the next invoice with a new number when the app is opened, including any it missed while closed. Stopped schedules keep the invoices already made.</div>`;}
+function refundPage(seg,side){const sale=side==="sale";const list=sale?db.payments.filter(p=>p.refund):db.receipts.filter(r=>r.refund);
+  return `<div class="top"><div><div class="sub">${sale?"Sales":"Purchases"}</div><h1>${sale?"Refund vouchers":"Vendor refunds"}</h1></div><button class="btn pri" onclick="App.refundDlg('${side}')">+ ${sale?"Refund to a customer":"Refund from a vendor"}</button></div>${seg}
+<div class="card flush">${list.length?`<table class="t"><thead><tr><th>No.</th><th>Date</th><th>Party</th><th>${sale?"Paid from":"Received in"}</th><th>Reason</th><th class="n">Amount</th></tr></thead><tbody>${[...list].sort((a,b)=>b.date.localeCompare(a.date)).map(r=>`<tr><td>${h(r.no)}</td><td>${fmtDate(r.date)}</td><td>${h(party(r.partyId)?.name||"")}</td><td>${h(db.accounts.find(a=>a.id===r.accountId)?.name||"")}</td><td>${h(r.notes||"")}</td><td class="n">${money(+r.amount)}</td></tr>`).join("")}</tbody></table>`:`<div class="empty">${sale?"No refunds to customers yet. Use this to return an advance or an excess payment.":"No refunds from vendors yet. Use this when a supplier pays money back to you."}</div>`}</div>`;}
+function tdsPage(seg){const list=db.receipts.filter(r=>+r.tds>0).sort((a,b)=>b.date.localeCompare(a.date));
+  return `<div class="top"><div><div class="sub">Sales</div><h1>TDS vouchers</h1></div><button class="btn pri" onclick="App.tdsDlg()">+ TDS voucher</button></div>${seg}
+<div class="card flush">${list.length?`<table class="t"><thead><tr><th>Voucher</th><th>Date</th><th>Customer</th><th>Invoice</th><th>Section</th><th class="n">Money received</th><th class="n">TDS</th></tr></thead><tbody>${list.map(r=>`<tr><td>${h(r.no)}</td><td>${fmtDate(r.date)}</td><td>${h(party(r.partyId)?.name||"")}</td><td>${h(db.invoices.find(i=>i.id===r.invId)?.no||"—")}</td><td>${h(r.tdsSec||"")}</td><td class="n">${money(+r.amount)}</td><td class="n">${money(+r.tds)}</td></tr>`).join("")}<tr><td colspan="6"><b>Total TDS receivable</b></td><td class="n"><b>${money(list.reduce((a,r)=>a+(+r.tds),0))}</b></td></tr></tbody></table>`:`<div class="empty">No TDS yet.</div>`}</div>
+<div class="note">Record TDS on its own when a customer deducts it but pays later, or when the TDS certificate (Form 16A) arrives. It closes that part of the invoice and adds to TDS receivable for your income tax return. Match the total with Form 26AS.</div>`;}
+
+const B2_ACTIONS={
+  recurDlg(invId){const s=db.invoices.find(i=>i.id===invId);ask(`Repeat ${s.no} for ${party(s.partyId).name}`,[{id:"f",label:"How often",options:Object.entries(FREQ),value:"monthly"},{id:"n",label:"First new invoice on",type:"date",value:stepDate(s.date,"monthly")},{id:"u",label:"Stop after (optional)",type:"date",value:""}],v=>{
+    if(!v.n)return toast("Choose the first date");if(v.u&&v.u<v.n)return toast("The end date is before the first date");db.recurring=db.recurring||[];db.recurring.push({id:uid(),invId,freq:v.f,next:v.n,until:v.u||"",active:true,made:0});const m=runRecurring();save();modal("");ui.salesDoc="rec";toast(m?`Schedule saved; ${m} invoice(s) made for dates already due`:"Schedule saved");go("sales");},"Save schedule");},
+  toggleRecur(id){const r=db.recurring.find(x=>x.id===id);r.active=!r.active;if(r.active&&r.next<today()){/* restart from the next future date, not the missed ones */while(r.next<today())r.next=stepDate(r.next,r.freq);}save();render();},
+  refundDlg(side){const sale=side==="sale";const ps=db.parties.filter(p=>sale?p.type!=="vendor":p.type!=="customer");
+    ask(sale?"Refund to a customer":"Refund from a vendor",[{id:"p",label:sale?"Customer":"Vendor",options:ps.map(p=>[p.id,p.name+" · balance "+balTxt(partyBalance(p))])},{id:"d",label:"Date",type:"date",value:today()},{id:"a",label:"Amount (₹)",type:"number"},{id:"acc",label:sale?"Paid from":"Received in",options:db.accounts.map(a=>[a.id,a.name])},{id:"n",label:"Reason",value:sale?"Refund of advance":"Refund of excess payment"}],v=>{
+      if(!(+v.a>0))return toast("Enter the amount");if(isLocked(v.d))return toast(lockMsg());
+      if(sale)db.payments.push({id:uid(),no:nextNo("rfd"),date:v.d,partyId:v.p,billId:null,amount:+v.a,tds:0,accountId:v.acc,notes:v.n,refund:true});
+      else db.receipts.push({id:uid(),no:nextNo("vrf"),date:v.d,partyId:v.p,invId:null,amount:+v.a,tds:0,accountId:v.acc,notes:v.n,refund:true});
+      save();toast("Refund saved");render();},"Save refund");},
+  tdsDlg(){const open=db.invoices.filter(i=>invStatus(i)!=="Paid");if(!open.length)return toast("No unpaid invoices to record TDS against");
+    ask("Record TDS deducted by a customer",[{id:"i",label:"Invoice",options:open.map(i=>[i.id,`${i.no} · ${party(i.partyId).name} · due ${money(r2(calc(i).total-invPaid(i)))}`])},{id:"d",label:"Date",type:"date",value:today()},{id:"t",label:"TDS amount (₹)",type:"number"},{id:"s",label:"Section",options:[["194J","194J professional or technical fees"],["194C","194C contractors"],["194H","194H commission"],["194I","194I rent"],["194Q","194Q purchase of goods"],["Other","Other"]],value:"194J"}],v=>{
+      const i=db.invoices.find(x=>x.id===v.i);if(!(+v.t>0))return toast("Enter the TDS amount");if(+v.t>r2(calc(i).total-invPaid(i))+0.5)return toast("That is more than what is due on the invoice");if(isLocked(v.d))return toast(lockMsg());
+      db.receipts.push({id:uid(),no:nextNo("tdsv"),date:v.d,partyId:i.partyId,invId:i.id,amount:0,tds:+v.t,tdsSec:v.s,accountId:db.accounts[0]?.id||"cash"});save();toast("TDS recorded");render();},"Save");},
+};
+
 /* ---------- actions ---------- */
 let dlCap;try{dlCap=window.claude?.use?window.claude.use("downloads").catch(()=>null):Promise.resolve(null);}catch(e){dlCap=Promise.resolve(null);}
 async function dl(name,text,type){
@@ -1541,22 +1611,25 @@ const App={
     if(isLocked(draft.date))return toast(lockMsg());if(draft.id){const old=App.findDoc(draft.kind,draft.id);if(old&&isLocked(old.date))return toast(lockMsg());}
     const d=JSON.parse(JSON.stringify(draft));const kind=d.kind;delete d.kind;delete d.__ack;
     if(isNote(kind)){d.docType=kind;if(!d.id){d.id=uid();d.no=d.no||nextNo(kind);db.notes.push(d);}else{const i=db.notes.findIndex(x=>x.id===d.id);db.notes[i]=d;}save();draft=null;const sale=NOTE_KINDS[kind].side==="sale";if(sale)ui.salesDoc=kind;else ui.purDoc=kind;toast(d.no+" saved");go(sale?"sales":"purchases");App.viewDoc(kind,d.id);return;}
-    if(kind==="quote"||kind==="proforma"){d.docType=kind;if(!d.id){d.id=uid();d.no=d.no||nextNo(kind==="quote"?"qt":"pf");db.quotes.push(d);}else{const i=db.quotes.findIndex(x=>x.id===d.id);db.quotes[i]=d;}save();draft=null;ui.salesDoc=kind;toast(d.no+" saved");go("sales");App.viewDoc(kind,d.id);return;}
-    if(kind==="inv"&&d.fromQuote&&!d.id){const q=db.quotes.find(x=>x.id===d.fromQuote);if(q)q.converted=true;}
-    if(kind==="inv"){if(!d.id){d.id=uid();d.no=d.no||nextNo("inv");db.invoices.push(d);}else{const i=db.invoices.findIndex(x=>x.id===d.id);db.invoices[i]=d;}save();draft=null;toast("Invoice "+d.no+" saved");go("sales");App.viewInv(d.id);}
+    if(PREDOC[kind]){d.docType=kind;if(!d.id){d.id=uid();d.no=d.no||nextNo(kind==="quote"?"qt":kind==="proforma"?"pf":kind);db.quotes.push(d);}else{const i=db.quotes.findIndex(x=>x.id===d.id);db.quotes[i]=d;}save();draft=null;const sale=PREDOC[kind].side==="sale";if(sale)ui.salesDoc=kind;else ui.purDoc=kind;toast(d.no+" saved");go(sale?"sales":"purchases");App.viewDoc(kind,d.id);return;}
+    if(kind==="inv"&&d.invType==="exp"){if(!(+d.fxRate>0))return toast("Enter the exchange rate for "+(d.cur||"USD"));d.pos="96";}
+    if((kind==="inv"||kind==="bill")&&d.fromQuote&&!d.id){const q=db.quotes.find(x=>x.id===d.fromQuote);if(q)q.converted=true;}
+    if(kind==="inv"){if(!d.id){d.id=uid();d.no=d.no||nextNo(d.invType==="bos"?"bos":d.invType==="exp"?"xinv":"inv");db.invoices.push(d);}else{const i=db.invoices.findIndex(x=>x.id===d.id);db.invoices[i]=d;}save();draft=null;toast("Invoice "+d.no+" saved");go("sales");App.viewInv(d.id);}
     else{if(!d.no)return toast("Enter the vendor's bill number");if(!d.id){d.id=uid();db.bills.push(d);}else{const i=db.bills.findIndex(x=>x.id===d.id);db.bills[i]=d;}save();draft=null;toast("Bill saved");go("purchases");}
   },
   viewInv(id){App.viewDoc("inv",id);},
   viewDoc(type,id,tpl){const d=App.findDoc(type,id);App.__doc={type,id,tpl};
     modal(`<div class="row noprint" style="justify-content:space-between"><h2>${DOC_TITLE[type].charAt(0)+DOC_TITLE[type].slice(1).toLowerCase()} ${h(d.no)}</h2><label class="sub row" for="tplsel">Template <select id="tplsel" class="inp" style="width:auto;height:36px" onchange="App.viewDoc('${type}','${id}',this.value)">${TEMPLATES.map(([k,l])=>`<option value="${k}" ${(tpl||d.template||(db.biz.templates&&db.biz.templates[type])||db.biz.template||"classic")===k?"selected":""}>${l}</option>`).join("")}</select></label></div>
 <div style="background:#E5E7EB;padding:14px;border-radius:10px;overflow:auto">${renderDoc(d,type,tpl)}</div>
-<div class="row noprint"><button class="btn pri" onclick="App.dlDoc()">Download to print or PDF</button>${tpl?`<button class="btn" onclick="App.keepTpl()">Use this template for this document</button>`:""}${type==="bill"?"":`<button class="btn" onclick="modal('');go('${type==="inv"?"invoice":type}','${id}')">Edit</button>`}${type==="quote"||type==="proforma"?`<button class="btn" onclick="App.convertQuote('${id}')">Convert to tax invoice</button>`:""}${type==="inv"?`<button class="btn" onclick="App.shareInv('${id}')">Copy WhatsApp message</button>`:""}<button class="btn" onclick="modal('')">Close</button></div>`);},
+<div class="row noprint"><button class="btn pri" onclick="App.dlDoc()">Download to print or PDF</button>${tpl?`<button class="btn" onclick="App.keepTpl()">Use this template for this document</button>`:""}${type==="bill"?"":`<button class="btn" onclick="modal('');go('${type==="inv"?"invoice":type}','${id}')">Edit</button>`}${PREDOC[type]&&!d.converted?`<button class="btn" onclick="App.convertQuote('${id}')">Convert to ${PREDOC[type].to}</button>`:""}${type==="inv"?`<button class="btn" onclick="App.shareInv('${id}')">Copy WhatsApp message</button>${(db.recurring||[]).some(r=>r.invId===id&&r.active)?"":`<button class="btn" onclick="App.recurDlg('${id}')">Repeat this invoice</button>`}`:""}<button class="btn" onclick="modal('')">Close</button></div>`);},
   findDoc(type,id){return type==="inv"?db.invoices.find(x=>x.id===id):type==="bill"?db.bills.find(x=>x.id===id):isNote(type)?db.notes.find(x=>x.id===id):db.quotes.find(x=>x.id===id);},
   pickAgainst(id){const src=(NOTE_KINDS[draft.kind].side==="sale"?db.invoices:db.bills).find(x=>x.id===id);if(NOTE_KINDS[draft.kind].side==="sale"){draft.invId=id||null;}else draft.billId=id||null;
     if(src){draft.againstNo=src.no;draft.againstDate=src.date;draft.pos=src.pos;if(draft.lines.length===1&&!draft.lines[0].desc)draft.lines=JSON.parse(JSON.stringify(src.lines)).map(l=>({...l,qty:l.qty}));}else{draft.againstNo="";draft.againstDate="";}App.redraw();},
   keepTpl(){const {type,id,tpl}=App.__doc;App.findDoc(type,id).template=tpl;save();toast("Template saved for this document");App.viewDoc(type,id);},
   dlDoc(){const {type,id,tpl}=App.__doc;const d=App.findDoc(type,id);dl(`${DOC_TITLE[type].replace(/ /g,"_")}_${d.no.replace(/[^A-Za-z0-9]+/g,"-")}.html`,`<!DOCTYPE html><html><head><meta charset="utf-8"><title>${h(d.no)}</title><style>body{margin:0;padding:24px;background:#fff}@media print{body{padding:0}}</style></head><body>${renderDoc(d,type,tpl)}<script>window.onload=()=>window.print()<\/script></body></html>`,"text/html");},
-  convertQuote(id){const q=db.quotes.find(x=>x.id===id);const d=JSON.parse(JSON.stringify(q));delete d.docType;delete d.template;window.__pending={...d,kind:"inv",id:null,no:"",date:today(),due:addDays(today(),30),fromQuote:q.id};modal("");go("invoice");},
+  convertQuote(id){const q=db.quotes.find(x=>x.id===id);const d=JSON.parse(JSON.stringify(q));const po=q.docType==="po";delete d.docType;delete d.template;delete d.dcType;delete d.vehicle;
+    window.__pending={...d,kind:po?"bill":"inv",id:null,no:"",date:today(),due:addDays(today(),30),fromQuote:q.id,itc:true,rcm:false};modal("");go(po?"bill":"invoice");},
+  setInvType(t){draft.invType=t;if(t==="exp"){draft.pos="96";draft.cur=draft.cur||"USD";draft.expType=draft.expType||"WOPAY";draft.tdsRate=0;}else if(draft.pos==="96"){draft.pos=party(draft.partyId)?.state||db.biz.state;}App.redraw();},
   shareInv(id){const i=db.invoices.find(x=>x.id===id),k=calc(i);const t=`Dear ${party(i.partyId).name}, please find invoice ${i.no} dated ${fmtDate(i.date)} for ${money(k.total)}, due on ${fmtDate(i.due)}. Bank: ${bankLine()}. Thank you, ${db.biz.name}`;modal(`<h2>WhatsApp message</h2><textarea id="wa-txt" class="inp" style="height:120px;padding:8px">${h(t)}</textarea><div class="row"><button class="btn pri" onclick="App.copyText('wa-txt')">Copy</button><button class="btn" onclick="modal('')">Close</button></div>`);},
   receiptDlg(id){const i=db.invoices.find(x=>x.id===id),k=calc(i),bal=r2(k.total-invPaid(i));const tds=invPaid(i)===0?k.tds:0;
     modal(`<h2>Record payment for ${h(i.no)}</h2><div class="f"><div><label for="r-date">Date</label><input id="r-date" type="date" value="${today()}"></div><div><label for="r-amt">Amount received (₹)</label><input id="r-amt" type="number" value="${r2(bal-tds)}"></div><div><label for="r-tds">TDS deducted by client (₹)</label><input id="r-tds" type="number" value="${tds}"></div><div><label for="r-acc">Received in</label><select id="r-acc">${db.accounts.map(a=>`<option value="${a.id}">${h(a.name)}</option>`).join("")}</select></div></div><p class="sub">Balance due ${money(bal)}. TDS is tracked for your ITR and matched with Form 26AS.</p><div class="row"><button class="btn pri" onclick="App.saveReceipt('${i.id}')">Save receipt</button><button class="btn" onclick="modal('')">Cancel</button></div>`);},
@@ -1658,10 +1731,10 @@ const App={
     if(!d.biz||!Array.isArray(d.invoices))throw 0;db=fixDb(d);save();toast("Backup restored");render();}catch(e){toast("That file is not an IGRI AMS backup");}};rd.readAsText(f);}
 };
 window.addEventListener("hashchange",()=>{const[r,a]=location.hash.slice(1).split("/");if(r&&r!==route){route=r;arg=a||null;render();}});
-Object.assign(App,PROFILE_ACTIONS,EXTRA_ACTIONS,DATA_ACTIONS,SEC_ACTIONS,REC_ACTIONS,ACC_ACTIONS);guardApp();
+Object.assign(App,PROFILE_ACTIONS,EXTRA_ACTIONS,DATA_ACTIONS,SEC_ACTIONS,REC_ACTIONS,ACC_ACTIONS,B2_ACTIONS);guardApp();
 window.AMS_RELOAD=window.AMS_RELOAD||(()=>{reg=readReg();db=load();if(db.demoGstins)seedDemoDir();render();});
 window.AMS_NOTICE=m=>modal(`<h2>Please note</h2><p>${h(m)}</p><div class="row"><button class="btn pri" onclick="modal('')">OK</button></div>`);
-(async function init(){if(window.AMS_BOOT){await window.AMS_BOOT();reg=readReg();db=load();}if(db.demoGstins)seedDemoDir();const[r,a]=location.hash.slice(1).split("/");if(r){route=r;arg=a||null;}render();})();
+(async function init(){if(window.AMS_BOOT){await window.AMS_BOOT();reg=readReg();db=load();}if(db.demoGstins)seedDemoDir();{const m=runRecurring();if(m)setTimeout(()=>toast(m+" recurring invoice(s) made for dates that came due"),600);}const[r,a]=location.hash.slice(1).split("/");if(r){route=r;arg=a||null;}render();})();
 </script>
 <script>if("serviceWorker" in navigator&&location.protocol==="https:")navigator.serviceWorker.register("sw.js");</script>
 </body>
