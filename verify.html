@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Check a document · IGRI AMS</title>
+<style>
+body{margin:0;font-family:Inter,system-ui,Arial,sans-serif;background:#F3F4F6;color:#111;line-height:1.5}
+main{max-width:560px;margin:0 auto;padding:24px 16px}
+.card{background:#fff;border:1px solid #E5E7EB;border-radius:12px;padding:18px;margin-top:14px}
+h1{font-size:20px;margin:0}.sub{color:#4B5563;font-size:14px}
+.ok{background:#DCFCE7;border-color:#86EFAC}.bad{background:#FEE2E2;border-color:#FCA5A5}
+table{width:100%;border-collapse:collapse;font-size:15px}td{padding:7px 0;border-bottom:1px solid #F0F0F0;vertical-align:top}td:first-child{color:#4B5563;width:42%}
+code{font-size:15px;font-weight:700;letter-spacing:.04em}
+</style></head><body><main>
+<h1>Check a document</h1><div class="sub">IGRI AMS verification seal</div>
+<div id="out" class="card">Checking…</div>
+<div class="card sub"><b>How to read this.</b> The seal proves the details below were signed by whoever holds the key shown, and have not changed since. Compare them with the paper or PDF you have: if any number, date, party or amount differs, that copy was altered. To be sure who issued it, match the key with the one the business publishes (for example on its website or letterhead). This check runs entirely in your browser; nothing is sent anywhere.</div>
+</main>
+<script>
+(async()=>{const out=document.getElementById("out");const esc=s=>String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const dec=s=>Uint8Array.from(atob(s.replace(/-/g,"+").replace(/_/g,"/")+"===".slice((s.length+3)%4)),c=>c.charCodeAt(0));
+const fail=m=>{out.className="card bad";out.innerHTML="<b>Could not confirm this document.</b><br>"+esc(m);};
+try{const parts=location.hash.slice(1).split(".");if(parts.length!==4)return fail("This link is incomplete. Scan the QR code again.");
+  const [d,sig,x,y]=parts;const data=new TextDecoder().decode(dec(d));const f=data.split("|");if(f[0]!=="AMS1")return fail("Unknown seal format.");
+  const key=await crypto.subtle.importKey("jwk",{kty:"EC",crv:"P-256",x,y,ext:true},{name:"ECDSA",namedCurve:"P-256"},false,["verify"]);
+  const ok=await crypto.subtle.verify({name:"ECDSA",hash:"SHA-256"},key,dec(sig),new TextEncoder().encode(data));
+  const h=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(x+"."+y));const fp=[...new Uint8Array(h)].slice(0,8).map(v=>v.toString(16).padStart(2,"0")).join("").toUpperCase().match(/.{4}/g).join("-");
+  if(!ok)return fail("The signature does not match these details. Treat this document as altered or fake.");
+  const T={inv:"Invoice",cn:"Credit note",sdn:"Debit note",quote:"Quotation",proforma:"Proforma invoice",dc:"Delivery challan",so:"Sales order"};
+  const inr=v=>"₹"+(+v).toLocaleString("en-IN",{minimumFractionDigits:2,maximumFractionDigits:2});const dt=s=>s.slice(8,10)+"/"+s.slice(5,7)+"/"+s.slice(0,4);
+  out.className="card ok";out.innerHTML=`<b>✓ Seal is genuine and the details are unchanged</b><table style="margin-top:10px">
+<tr><td>Issued by</td><td>${esc(f[3])}<br>GSTIN ${esc(f[2])}</td></tr><tr><td>Document</td><td>${esc(T[f[1]]||f[1])} ${esc(f[4])}</td></tr><tr><td>Date</td><td>${esc(dt(f[5]))}</td></tr>
+<tr><td>Issued to</td><td>${esc(f[6])}</td></tr><tr><td>Taxable value</td><td>${inr(f[7])}</td></tr><tr><td>GST</td><td>${inr(f[8])}</td></tr><tr><td>Total</td><td><b>${inr(f[9])}</b></td></tr>
+<tr><td>Signing key</td><td><code>${fp}</code></td></tr></table>`;
+}catch(e){fail("This link could not be read. Scan the QR code again.");}})();
+</script></body></html>
