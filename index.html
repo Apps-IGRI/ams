@@ -81,7 +81,7 @@ table.t{width:100%;border-collapse:separate;border-spacing:0}
 .step.done small{color:var(--ok)}
 .empty{padding:28px;text-align:center;color:var(--muted)}
 .drop{border:2px dashed var(--line2);border-radius:12px;padding:18px;text-align:center;color:var(--muted)}
-.flow{background:var(--side);border-radius:14px;padding:18px;display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:18px}
+.flow{background:var(--side);border-radius:14px;padding:18px;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:22px 18px}.t-i{background:#6D28D9}.t-i2{background:#4C1D95}.t-a{background:#475569}.t-a2{background:#334155}
 .lane{display:flex;flex-direction:column;align-items:stretch}
 .lane h3{margin:0 0 10px;color:var(--side-ink);font-size:12px;letter-spacing:.06em;font-weight:600}
 .trow{display:flex;gap:10px}.trow>*{flex:1 1 0;min-width:0}
@@ -636,33 +636,57 @@ function viewHome(){
   const unbills=db.bills.filter(b=>billStatus(b)!=="Paid");const pay=unbills.reduce((a,x)=>a+calc(x).total-billPaid(x),0);
   const pending=db.bankLines.filter(b=>b.status==="new").length;const m=mkey(today());const g3=gstr3b(m);const g1filed=db.filings.find(f=>f.type==="GSTR-1"&&f.period===m);
   const y=fyStartYear();const pl=pnl(db.biz.fyStart,`${y+1}-03-31`);const cb=db.accounts.reduce((a,x)=>a+accountBalance(x),0);
+  const comp=db.biz.scheme==="composition";const inFy=d=>d>=db.biz.fyStart&&d<=fyEnd();
+  const open=t=>db.quotes.filter(q=>q.docType===t&&!q.converted).length;
+  const eDocs=[...db.invoices.map(d=>[d,"inv"]),...(db.notes||[]).filter(n=>n.docType!=="pdn").map(d=>[d,d.docType])].filter(([d])=>inFy(d.date));
+  const irnWait=eDocs.filter(([d,t])=>einvApplies(d,t)&&!(d.einv&&!d.einv.cancelled)).length;
+  const ewbWait=[...db.invoices.map(d=>[d,"inv"]),...db.quotes.filter(q=>q.docType==="dc").map(d=>[d,"dc"])].filter(([d,t])=>inFy(d.date)&&ewbNeeded(d,t)&&!(d.ewb&&d.ewb.no)).length;
+  const rem=remindersDue().length;const recur=(db.recurring||[]).filter(r=>r.active).length;const notesN=(db.notes||[]).filter(n=>n.docType!=="pdn").length;
+  const sv=stockValue(today());const low=lowStock().length;const goodsN=liveItems().filter(tracked).length;
+  const q=quarters().find(x=>today()>=x[2]&&today()<=x[3])||quarters()[0];const cq=cmp08(q);
+  const g9=db.filings.find(f=>f.type==="GSTR-9"&&f.period===fyLabel());const tdsR=r2(db.receipts.filter(r=>inFy(r.date)).reduce((a,r)=>a+(+r.tds||0),0));
   const T=(cls,title,sub,act,big)=>`<button class="tile ${cls}${big?" big":""}" onclick="${act}"><b>${title}</b>${sub?`<span>${sub}</span>`:""}</button>`;
-  const S=(title,sub)=>`<div class="tile soon" title="Coming in the next build"><b>${title}</b><span>${sub||"Next build"}</span></div>`;
-  const A='<div class="arr" aria-hidden="true"></div>';
+  const A='<div class="arr" aria-hidden="true"></div>';const R=(...t)=>`<div class="trow">${t.join("")}</div>`;
+  const SD=(k,extra)=>`ui.salesDoc='${k}';${extra||""}go('sales')`,PD=k=>`ui.purDoc='${k}';go('purchases')`,BK=k=>`ui.booksTab='${k}';go('books')`,IV=k=>`ui.invTab='${k}';go('items')`,RP=k=>`ui.report='${k}';go('reports')`,GT=k=>`ui.gstTab='${k}';go('gst')`;
   return `<div class="top"><div><div class="sub">${h(db.biz.name)} · FY ${fyLabel()}</div><h1>Home</h1></div><div class="row"><button class="btn pri" onclick="go('invoice')">+ Invoice</button><button class="btn" onclick="go('bill')">+ Bill</button><button class="btn" onclick="App.expenseDlg()">+ Expense</button><button class="btn" onclick="go('bank')">Bank Inbox</button></div></div>
 ${remindBanner()}<div class="flow" role="navigation" aria-label="Workflow map">
-<div class="lane"><h3>SALES</h3><div class="trow">${T("t-s2","Quotation",`${db.quotes.filter(q=>q.docType==="quote"&&!q.converted).length} open`,"ui.salesDoc='quote';go('sales')")}${T("t-s2","Proforma invoice",`${db.quotes.filter(q=>q.docType==="proforma"&&!q.converted).length} open`,"ui.salesDoc='proforma';go('sales')")}</div>${A}
-${T("t-s","Create tax invoice","GST split and TDS worked out","go('invoice')",1)}${A}
-<div class="trow">${T("t-s2","Invoices",`${db.invoices.length} · ${unpaid.length} unpaid`,"ui.salesTab='All';go('sales')")}${T("t-s2","Customers",`${db.parties.filter(p=>!p.mergedInto).filter(p=>p.type!=="vendor").length} parties`,"go('parties')")}</div>${A}
-${S("e-Invoice and e-way bill","Needs your IRP login")}${A}
-${T("t-s","Receive payment",`${money0(recv)} to receive`,"ui.salesTab='Unpaid';go('sales')")}</div>
-<div class="lane"><h3>PURCHASES</h3>${S("Purchase order")}${A}
-${T("t-p","Enter purchase bill","Regular or reverse charge","go('bill')",1)}${A}
-<div class="trow">${T("t-p2","Bills",`${db.bills.length} · ${unbills.length} unpaid`,"go('purchases')")}${T("t-p2","Vendors",`${db.parties.filter(p=>!p.mergedInto).filter(p=>p.type!=="customer").length} parties`,"go('parties')")}</div>${A}
-${T("t-p2","IMS: accept or reject","Supplier invoices from portal","go('gst')")}${A}
-${T("t-p","Pay vendor",`${money0(pay)} to pay`,"go('purchases')")}</div>
-<div class="lane"><h3>BANK AND CASH</h3><div class="trow">${T("t-b2","Import statement","CSV from any bank","go('bank')")}${T("t-b2","Paste SMS or email","Bank alerts","go('bank');App.pasteSms()")}</div>${A}
+<div class="lane"><h3>SALES</h3>${R(T("t-s2","Quotation",`${open("quote")} open`,SD("quote")),T("t-s2","Proforma invoice",`${open("proforma")} open`,SD("proforma")))}${A}
+${R(T("t-s2","Sales order",`${open("so")} open`,SD("so")),T("t-s2","Delivery challan",`${open("dc")} not invoiced`,SD("dc")))}${A}
+${T("t-s","Create invoice",comp?"Bill of supply (composition)":"Tax, export or bill of supply","go('invoice')",1)}${A}
+${R(T("t-s2","Invoices",`${db.invoices.length} · ${unpaid.length} unpaid`,SD("inv","ui.salesTab='All';")),T("t-s2","Recurring",recur?`${recur} repeating`:"Set up repeats",SD("rec")))}${A}
+${R(T("t-s2","e-Invoice (IRN)",db.biz.einvoice?(irnWait?`${irnWait} waiting`:"All registered"):"Not required",GT("einv")),T("t-s2","E-way bill",ewbWait?`${ewbWait} needed`:"None pending",GT("einv")))}${A}
+${R(T("t-s2","Credit and debit notes",`${notesN} this year`,SD("cn")),T("t-s2","Payment reminders",rem?`${rem} to send today`:"None due",rem?"App.remindersDlg()":"go('settings')"))}${A}
+${R(T("t-s","Receive payment",`${money0(recv)} to receive`,SD("inv","ui.salesTab='Unpaid';")),T("t-s2","Refunds and TDS","Refund or TDS voucher",SD("rfd")))}</div>
+<div class="lane"><h3>PURCHASES</h3>${T("t-p2","Purchase order",`${open("po")} open`,PD("po"))}${A}
+${T("t-p","Enter purchase bill","Regular, reverse charge or capital goods","go('bill')",1)}${A}
+${R(T("t-p2","Bills",`${db.bills.length} · ${unbills.length} unpaid`,PD("bill")),T("t-p2","Vendors",`${db.parties.filter(p=>!p.mergedInto).filter(p=>p.type!=="customer").length} parties`,"go('parties')"))}${A}
+${R(T("t-p2","Purchase return","Debit note to vendor",PD("pdn")),T("t-p2","IMS: accept or reject","Supplier invoices from portal",GT("month")))}${A}
+${R(T("t-p","Pay vendor",`${money0(pay)} to pay`,PD("bill")),T("t-p2","Vendor refunds","Money back from vendors",PD("vrf")))}</div>
+<div class="lane"><h3>STOCK</h3>${R(T("t-i2","Items and services",`${liveItems().length} items · ${goodsN} with stock`,IV("items")),T("t-i2","Godowns",`${godowns().length} location${godowns().length>1?"s":""}`,IV("god")))}${A}
+${T("t-i","Stock summary",`Value ${money0(sv)} at average cost`,IV("sum"),1)}${A}
+${R(T("t-i2","Adjust stock","Damage, loss, found",IV("adj")),T("t-i2","Transfer stock","Between godowns",IV("god")))}${A}
+${T("t-i",low?"Low stock":"Stock levels",low?`${low} item${low>1?"s":""} at or below reorder`:"Nothing below reorder level",IV("low"))}${A}
+${R(T("t-i2","Stock by category","Quantity and value",IV("cat")),T("t-i2","Stock reports","Current stock, challans",RP("stock")))}</div>
+<div class="lane"><h3>BANK AND CASH</h3>${R(T("t-b2","Import statement","CSV from any bank","go('bank')"),T("t-b2","Paste SMS or email","Bank alerts","go('bank');App.pasteSms()"))}${A}
 ${T("t-b","Bank Inbox",pending?`${pending} lines to review`:"All lines posted","go('bank')",1)}${A}
-<div class="trow">${T("t-b2","Record expense","Cash or bank","App.expenseDlg()")}${T("t-b2","Expenses",`${db.expenses.length} ${db.expenses.length===1?"entry":"entries"}`,"go('expenses')")}</div>${A}
+${R(T("t-b2","Record expense","Cash or bank","App.expenseDlg()"),T("t-b2","Expenses",`${db.expenses.length} ${db.expenses.length===1?"entry":"entries"}`,"go('expenses')"))}${A}
+${R(T("t-b2","Receivables ageing","Who owes you",RP("recage")),T("t-b2","Payables ageing","Whom you owe",RP("payage")))}${A}
 ${T("t-b","Cash and bank",money0(cb),"ui.ledTab='Cash and banks';go('ledgers')")}</div>
-<div class="lane"><h3>GST AND INCOME TAX</h3>${T("t-c","GSTR-1 · "+MONTHS[+m.slice(5)-1],g1filed?"Filed":"Due 11th next month","go('gst')")}${A}
-${T("t-c2","IMS and GSTR-2B","Match ITC with bills","go('gst')")}${A}
-${T("t-c","GSTR-3B · pay tax",`${money0(g3.cashTotal)} in cash`,"go('gst')",1)}${A}
-<div class="trow">${T("t-c2","Profit and loss",`Net ${money0(pl.net)}`,"go('reports')")}${T("t-c2","Ledgers","Parties and ageing","ui.ledTab='Debtors';go('ledgers')")}</div>${A}
+<div class="lane"><h3>ACCOUNTS AND REPORTS</h3>${R(T("t-a2","Chart of accounts","Ledgers and groups",BK("coa")),T("t-a2","Journal entry",`${(db.journals||[]).length} this year`,BK("jv")))}${A}
+${T("t-a","Day book and trial balance","Every entry, double-entry",BK("tb"),1)}${A}
+${R(T("t-a2","Profit and loss",`Net ${money0(pl.net)}`,BK("pl")),T("t-a2","Balance sheet","With closing stock",BK("bs")))}${A}
+${R(T("t-a2","Reports",`${REPORTS.length} registers, Excel download`,"go('reports')"),T("t-a2","Party ledgers","Statements with interest","ui.ledTab='Debtors';go('ledgers')"))}${A}
+${R(T("t-a","Lock the books",db.lockDate?`Locked to ${fmtDate(db.lockDate)}`:"Not locked",BK("lock")),T("t-a2","Audit trail","Who did what",RP("audit")))}</div>
+<div class="lane"><h3>GST AND INCOME TAX</h3>${comp?`${T("t-c",`CMP-08 · ${q[0]}`,cq.filed?"Filed":`${money0(cq.cgst+cq.sgst)} · due ${fmtDate(q[4])}`,GT("cmp"),1)}${A}
+${T("t-c2","GSTR-4 annual return",`Due 30 Jun ${y+1}`,GT("cmp"))}${A}`:`${T("t-c","GSTR-1 · "+MONTHS[+m.slice(5)-1],g1filed?"Filed":"Due 11th next month",GT("month"))}${A}
+${T("t-c2","IMS and GSTR-2B","Match ITC with bills",GT("month"))}${A}
+${T("t-c","GSTR-3B · pay tax",`${money0(g3.cashTotal)} in cash`,GT("month"),1)}${A}
+${T("t-c2","GSTR-9 annual return",g9?"Filed":`FY ${fyLabel()} · due 31 Dec ${y+1}`,GT("g9"))}${A}`}
+${R(T("t-c2","TDS receivable",`${money0(tdsR)} this year`,RP("tdsr")),T("t-c2","My GST account","Ledgers and notices","go('gstacct')"))}${A}
 ${T("t-c","Income tax return","Tax estimate and ITR working","go('itr')")}</div>
-<div class="flowsum"><span>To receive <b>${money0(recv)}</b></span><span>To pay <b>${money0(pay)}</b></span><span>Cash and bank <b>${money0(cb)}</b></span><span>Profit this year <b>${money0(pl.net)}</b></span><span>GST to pay this month <b>${money0(g3.cashTotal)}</b></span></div>
+<div class="flowsum"><span>To receive <b>${money0(recv)}</b></span><span>To pay <b>${money0(pay)}</b></span><span>Cash and bank <b>${money0(cb)}</b></span><span>Stock <b>${money0(sv)}</b></span><span>Profit this year <b>${money0(pl.net)}</b></span><span>${comp?"Composition tax this quarter":"GST to pay this month"} <b>${money0(comp?cq.cgst+cq.sgst:g3.cashTotal)}</b></span></div>
 </div>
-<div class="note">Click any tile to open that step. Arrows show the order work flows in. Dashed tiles are coming in the next build.</div>`;
+<div class="note">Click any tile to open that step. Arrows show the order work flows in. Company profile, users and access, numbering, reminders and the verification seal are under Admin in the side menu.</div>`;
 }
 
 /* ---------- dashboard ---------- */
