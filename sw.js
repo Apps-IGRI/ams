@@ -1,5 +1,5 @@
 /* Keeps IGRI AMS working offline. Pages are fetched fresh when online, so updates arrive on the next open. */
-const CACHE="igri-ams-v1";const FILES=["./","index.html","cloud.js","config.js","manifest.webmanifest","icon-192.png","icon-512.png"];
+const CACHE="igri-ams-v2";const FILES=["./","index.html","cloud.js","config.js","manifest.webmanifest","icon-192.png","icon-512.png","privacy.html"];
 self.addEventListener("install",e=>{e.waitUntil(caches.open(CACHE).then(c=>c.addAll(FILES)).then(()=>self.skipWaiting()));});
 self.addEventListener("activate",e=>{e.waitUntil(self.clients.claim());});
 self.addEventListener("fetch",e=>{const u=new URL(e.request.url);if(e.request.method!=="GET"||u.origin!==location.origin)return;
