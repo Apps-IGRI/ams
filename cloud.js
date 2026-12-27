@@ -32,6 +32,30 @@ async function api(url,opt={},retry=true){
   if(r.status===401&&retry){token=null;return api(url,opt,false);}
   if(!r.ok)throw new Error("Drive "+r.status);return r;}
 
+/* ---------- email from the user's own Gmail ----------
+   A separate Google permission that can only send, asked for the first time someone sends. It is kept apart from the Drive
+   sign-in, so people who never send are never asked. The token stays in memory; which Gmail a business uses is kept on this device. */
+const SEND_SCOPE="https://www.googleapis.com/auth/gmail.send",mailKey=b=>"igri-ams-mail:"+b;let mails={};
+const mErr=(m,unsure)=>{const e=new Error(m);e.unsure=!!unsure;return e;};
+function mailToken(hint,prompt){return new Promise((res,rej)=>{const cl=google.accounts.oauth2.initTokenClient({client_id:CFG.googleClientId,scope:"openid email "+SEND_SCOPE,include_granted_scopes:false,
+  callback:r=>{if(r.error)return rej(mErr(r.error==="access_denied"?"Google did not give AMS permission to send.":"Google sign-in did not finish. Try again."));if(!google.accounts.oauth2.hasGrantedAllScopes(r,SEND_SCOPE))return rej(mErr("The box that lets AMS send email was not ticked in the Google window. Try again and tick it."));res({t:r.access_token,exp:Date.now()+(+r.expires_in||3600)*1000-60000});},
+  error_callback:e=>rej(mErr(e&&e.type==="popup_failed_to_open"?"The browser blocked Google's window. Allow pop-ups for this site and try again.":"Google's window was closed before it finished. Try again."))});
+  cl.requestAccessToken({prompt,login_hint:hint||undefined});});}
+async function mailGet(biz,hint,prompt){try{await loadGis();}catch(e){throw mErr("Google could not be reached. Check the internet connection.");}
+  const k=await mailToken(hint,prompt);let p;try{const r=await fetch("https://www.googleapis.com/oauth2/v3/userinfo",{headers:{Authorization:"Bearer "+k.t}});p=r.ok&&await r.json();}catch(e){}if(!p||!p.email)throw mErr("Google did not say which account this is. Try again.");k.email=p.email;return k;}
+if(CFG.googleClientId){window.AMS_MAIL={name:"google",from:biz=>localStorage.getItem(mailKey(biz))||"",off(biz){localStorage.removeItem(mailKey(biz));delete mails[biz];},
+  async connect(biz,other){const k=await mailGet(biz,other?undefined:user&&!user.local?user.email:undefined,other?"select_account":"");mails[biz]=k;localStorage.setItem(mailKey(biz),k.email);return k.email;},
+  /* called straight after a press, because the browser lets Google's window open only then */
+  async ready(biz){const from=localStorage.getItem(mailKey(biz));if(mails[biz]&&Date.now()<mails[biz].exp&&mails[biz].email===from)return;const k=await mailGet(biz,from,"");
+    if(k.email!==from)throw mErr(`This business sends from ${from}, but you chose ${k.email}. Choose ${from}, or press “use another Gmail” first.`);mails[biz]=k;},
+  async send(o){const k=mails[o.biz];if(!k)throw mErr("Google sign-in has run out. Press Send again.");const raw=await window.AMS_MAILTEXT(o);let r;
+    try{r=await fetch("https://gmail.googleapis.com/upload/gmail/v1/users/me/messages/send?uploadType=media",{method:"POST",headers:{Authorization:"Bearer "+k.t,"Content-Type":"message/rfc822"},body:raw});}catch(e){throw mErr("Gmail did not answer, so the email may or may not have gone.",true);}
+    if(r.ok)return ((await r.json().catch(()=>({}))).id)||"";
+    const j=await r.json().catch(()=>null),x=j&&j.error||{},why=JSON.stringify(x);if(r.status===401){delete mails[o.biz];throw mErr("Google sign-in has run out. Press Send again.");}
+    if(/SERVICE_DISABLED|accessNotConfigured/.test(why))throw mErr("Gmail sending is not switched on for AMS at Google yet. IGRI has to do this once.");if(/insufficient|SCOPE/i.test(why)){delete mails[o.biz];throw mErr("AMS does not have permission to send from this Gmail. Press Send again and allow it.");}
+    if(r.status===429||/limit|quota/i.test(why))throw mErr("Gmail's sending limit for this account has been reached. Try again later or tomorrow.");if(r.status>=500)throw mErr("Gmail had a problem, so the email may or may not have gone.",true);
+    throw mErr("Gmail did not take the email"+(x.message?": "+String(x.message).slice(0,160):"."));}};}
+
 /* ---------- Drive files ---------- */
 const fname=k=>"ams--"+k.replace(/[^A-Za-z0-9:_-]/g,"_")+".json";
 async function listRemote(){const out={};let pageToken="";do{const r=await api(`${API}/files?spaces=appDataFolder&pageSize=1000&fields=nextPageToken,files(id,name,version,modifiedTime)${pageToken?"&pageToken="+pageToken:""}`);const j=await r.json();(j.files||[]).forEach(f=>{if(f.name.startsWith("ams--"))out[f.name]=f;});pageToken=j.nextPageToken||"";}while(pageToken);return out;}
