@@ -2313,7 +2313,7 @@ function ewbJson(d,type,t){const b=db.biz,p=party(d.partyId),k=calc(d),exp=d.inv
 function ewbValidity(from,km,odc){const days=Math.max(1,Math.ceil((+km||1)/(odc?20:200)));return addDays(from,days);}
 
 /* ---- verification seal (tamper check) ---- */
-const VERIFY_BASE="https://apps-igri.github.io/ams/verify.html";
+const VERIFY_BASE="https://ams.igri.in/verify.html";
 async function keyFp(x,y){const h_=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(x+"."+y));return [...new Uint8Array(h_)].slice(0,8).map(v=>v.toString(16).padStart(2,"0")).join("").toUpperCase().match(/.{4}/g).join("-");}
 function sealData(d,type){const p=party(d.partyId),k=calc(d);return ["AMS1",type,db.biz.gstin,S_(db.biz.name),d.no,d.date,p.gstin||S_(p.name),k.txval.toFixed(2),k.tax.toFixed(2),k.total.toFixed(2)].join("|");}
 function S_(s){return String(s||"").replace(/\|/g," ").slice(0,60);}
