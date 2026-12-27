@@ -59,9 +59,23 @@ async function backupFolder(){if(folderId)return folderId;folderId=localStorage.
   if(folderId){const r=await api(`${API}/files/${folderId}?fields=id,trashed`).catch(()=>null);const j=r&&await r.json();if(j&&!j.trashed)return folderId;}
   const r=await api(`${API}/files?fields=id`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({name:"IGRI AMS backups",mimeType:"application/vnd.google-apps.folder"})});folderId=(await r.json()).id;localStorage.setItem("igri-ams-bkfolder:"+user.email,folderId);return folderId;}
 async function backupFile(name,text){const f=await backupFolder();const b="bk"+Math.random().toString(36).slice(2);
-  await api(`${UP}/files?uploadType=multipart&fields=id`,{method:"POST",headers:{"Content-Type":"multipart/related; boundary="+b},body:`--${b}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify({name,parents:[f]})}\r\n--${b}\r\nContent-Type: application/json\r\n\r\n${text}\r\n--${b}--`});}
-async function dailyBackup(){const d=new Date().toISOString().slice(0,10);const k="igri-ams-lastbackup:"+user.email;if(localStorage.getItem(k)===d)return;
-  const all={};Object.keys(mem).forEach(x=>{try{all[x]=JSON.parse(mem[x]);}catch(e){}});await backupFile(`IGRI-AMS-backup-${d}.json`,JSON.stringify({app:"IGRI AMS",user:user.email,date:d,data:all}));localStorage.setItem(k,d);}
+  const r=await api(`${UP}/files?uploadType=multipart&fields=id,size`,{method:"POST",headers:{"Content-Type":"multipart/related; boundary="+b},body:`--${b}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify({name,parents:[f]})}\r\n--${b}\r\nContent-Type: application/json\r\n\r\n${text}\r\n--${b}--`});return r.json();}
+/* One file a day. The first save of the day makes it; later changes refresh the same file at most every 20 minutes, and
+   the file's size in Drive is compared with what was sent. The result is kept so the app can show when it last worked. */
+const BK=()=>"igri-ams-lastbackup:"+user.email;
+function bkRead(){try{const v=localStorage.getItem(BK());return v&&v[0]==="{"?JSON.parse(v):{};}catch(e){return{};}}
+function bkSave(o){try{localStorage.setItem(BK(),JSON.stringify({...bkRead(),...o}));}catch(e){}}
+let bkTimer=null;
+async function dailyBackup(force){const p=n=>String(n).padStart(2,"0"),n=new Date(),d=`${n.getFullYear()}-${p(n.getMonth()+1)}-${p(n.getDate())}`;const was=bkRead();
+  if(!force&&was.day===d&&!was.err&&Date.now()-new Date(was.at)<20*60000){clearTimeout(bkTimer);bkTimer=setTimeout(()=>dailyBackup(true).catch(()=>{}),20*60000);return true;}
+  clearTimeout(bkTimer);try{const all={};Object.keys(mem).forEach(x=>{try{all[x]=JSON.parse(mem[x]);}catch(e){}});const text=JSON.stringify({app:"IGRI AMS",user:user.email,date:d,data:all});const size=new Blob([text]).size;let id=was.day===d?was.id:null,j=null;
+    if(id){const r=await api(`${UP}/files/${id}?uploadType=media&fields=id,size,trashed`,{method:"PATCH",headers:{"Content-Type":"application/json"},body:text}).catch(()=>null);j=r&&await r.json();if(!j||j.trashed)id=null;}
+    if(!id)j=await backupFile(`IGRI-AMS-backup-${d}.json`,text);
+    if(+j.size!==size)throw new Error("the file in Drive is not complete");
+    bkSave({day:d,at:new Date().toISOString(),id:j.id,err:""});return true;}
+  catch(e){bkSave({err:e.message==="auth"?"Google Drive needs you to sign in again":e.message||"Google Drive did not take the file",errAt:new Date().toISOString()});return false;}}
+window.AMS_BACKUP_INFO=()=>user&&!user.local?{at:bkRead().at||"",err:bkRead().err||""}:null;
+window.AMS_BACKUP_NOW=async()=>user&&!user.local&&navigator.onLine?dailyBackup(true):false;
 
 /* ---------- sync ---------- */
 function setStatus(state,msg){const was=status.state;status={state,at:Date.now(),msg:msg||""};const el=document.getElementById("ams-sync");if(el)el.innerHTML=statusText();window.AMS_PAINT&&window.AMS_PAINT();const b=document.getElementById("ams-banner");if(b&&window.AMS_BANNER)b.outerHTML=window.AMS_BANNER();}
@@ -117,7 +131,7 @@ window.AMS_TO_DRIVE=async()=>{
   await startWith(p.email,p);try{await pull();}catch(e){return window.AMS_NOTICE&&window.AMS_NOTICE("Could not read your Google Drive. Your books are still on this computer; try again.");}
   const R="igri-ams-companies",lreg=JSON.parse(localMem[R]||'{"list":[]}');const rreg=mem[R]?JSON.parse(mem[R]):null;const key=id=>id==="c1"?"igri-ams-v1":"igri-ams-v1:"+id;
   if(!rreg){Object.entries(localMem).forEach(([k,v])=>window.AMS_STORE.set(k,v));}
-  else{rreg.bin=rreg.bin||[];lreg.list.filter(c=>c.name&&localMem[key(c.id)]).forEach(c=>{const nid=Math.random().toString(36).slice(2,10);window.AMS_STORE.set(key(nid),localMem[key(c.id)]);rreg.list.push({id:nid,name:c.name,gstin:c.gstin});});window.AMS_STORE.set(R,JSON.stringify(rreg));}
+  else{rreg.bin=rreg.bin||[];lreg.list.filter(c=>c.name&&localMem[key(c.id)]).forEach(c=>{const nid=Math.random().toString(36).slice(2,10);window.AMS_STORE.set(key(nid),localMem[key(c.id)]);const T="igri-ams-trail:";Object.keys(localMem).filter(k=>k.startsWith(T+c.id+":")).forEach(k=>window.AMS_STORE.set(T+nid+k.slice((T+c.id).length),localMem[k]));rreg.list.push({id:nid,name:c.name,gstin:c.gstin});});window.AMS_STORE.set(R,JSON.stringify(rreg));}
   await flush();
   if(dirtyCount())return window.AMS_NOTICE&&window.AMS_NOTICE("Upload did not finish. Your books are safe on this device; press Sync now.");
   try{indexedDB.deleteDatabase("igri-ams:local-device");}catch(e){}localStorage.setItem("igri-ams-mode","drive");
