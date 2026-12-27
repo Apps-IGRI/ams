@@ -77,6 +77,19 @@ async function dailyBackup(force){const p=n=>String(n).padStart(2,"0"),n=new Dat
 window.AMS_BACKUP_INFO=()=>user&&!user.local?{at:bkRead().at||"",err:bkRead().err||""}:null;
 window.AMS_BACKUP_NOW=async()=>user&&!user.local&&navigator.onLine?dailyBackup(true):false;
 
+/* ---------- photos and PDFs of bills: a visible folder in the user's Drive; each file carries its AMS id ---------- */
+let billFolder=null;
+async function billsFolder(){if(billFolder)return billFolder;const q=encodeURIComponent("name='IGRI AMS bills' and mimeType='application/vnd.google-apps.folder' and trashed=false");const j=await (await api(`${API}/files?q=${q}&fields=files(id)`)).json();
+  if(j.files&&j.files[0])return billFolder=j.files[0].id;const r=await api(`${API}/files?fields=id`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({name:"IGRI AMS bills",mimeType:"application/vnd.google-apps.folder"})});return billFolder=(await r.json()).id;}
+async function billFile(id){const q=encodeURIComponent(`appProperties has { key='amsId' and value='${id.replace(/[^A-Za-z0-9]/g,"")}' } and trashed=false`);const j=await (await api(`${API}/files?q=${q}&fields=files(id,size)`)).json();return j.files&&j.files[0]||null;}
+window.AMS_FILE_CLOUD={on:()=>!!(user&&!user.local&&navigator.onLine),ready:()=>!!token,who:()=>user?user.email:"",
+  async put(m,blob){if(await billFile(m.id))return;const f=await billsFolder();const b="bl"+Math.random().toString(36).slice(2);
+    const body=new Blob([`--${b}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify({name:m.name,parents:[f],appProperties:{amsId:m.id}})}\r\n--${b}\r\nContent-Type: ${m.type||"application/octet-stream"}\r\n\r\n`,blob,`\r\n--${b}--`]);
+    const j=await (await api(`${UP}/files?uploadType=multipart&fields=id,size`,{method:"POST",headers:{"Content-Type":"multipart/related; boundary="+b},body})).json();if(+j.size!==blob.size)throw new Error("A file in Google Drive is not complete");},
+  async get(id){const f=await billFile(id);return f?(await api(`${API}/files/${f.id}?alt=media`)).blob():null;},
+  /* to the Drive bin, where it can be brought back for 30 days */
+  async del(id){const f=await billFile(id);if(f)await api(`${API}/files/${f.id}`,{method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify({trashed:true})});}};
+
 /* ---------- sync ---------- */
 function setStatus(state,msg){const was=status.state;status={state,at:Date.now(),msg:msg||""};const el=document.getElementById("ams-sync");if(el)el.innerHTML=statusText();window.AMS_PAINT&&window.AMS_PAINT();const b=document.getElementById("ams-banner");if(b&&window.AMS_BANNER)b.outerHTML=window.AMS_BANNER();}
 /* the short status for the light in the top bar */
