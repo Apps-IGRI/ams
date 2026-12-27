@@ -14,9 +14,12 @@
 <li><b>Your name and email address</b> (openid, email, profile): to show who is signed in and to check that your account is allowed to use this copy of AMS.</li>
 <li><b>AMS's own hidden folder in your Google Drive</b> (drive.appdata): to save and sync your books between your devices. AMS cannot see your other Drive files.</li>
 <li><b>Files AMS creates</b> (drive.file): to save daily backups in a folder called "IGRI AMS backups" in your Drive. AMS cannot open files it did not create.</li>
+<li><b>Sending email from your Gmail</b> (gmail.send): asked only when you choose to send documents to clients by email, and used only to send the messages you press Send for. AMS cannot read, search or delete your mail with it. The email and its PDF go from your browser straight to Google. AMS keeps a note in your own books of what was sent, when and to which address.</li>
 </ul>
 <p>Your browser talks to Google directly. Access tokens stay in the browser's memory and are not stored or sent to IGRI. AMS does not use your Google data for advertising, does not sell it, and does not share it with anyone. IGRI AMS's use of information received from Google APIs follows the Google API Services User Data Policy, including its Limited Use requirements.</p>
 
+<h2>Sending on WhatsApp</h2>
+<p>AMS opens WhatsApp with the message and gives you the PDF; you press send there. AMS does not connect to your WhatsApp account. WhatsApp's own terms and privacy policy apply to what you send.</p>
 <h2>Filling details from a GSTIN</h2>
 <p>When you type a customer's or vendor's GSTIN, AMS can fill in their public registration details. For this, your browser sends IGRI's GST lookup service two things: the GSTIN, and a Google token that shows your email address and cannot open your Drive. The service checks that you may use AMS, asks a lookup company for the details, and sends them back. It remembers an answer for up to a day in memory, and keeps on disk only a count of lookups, with your email address scrambled. Your books are never sent to it. The lookup company receives the GSTIN, not your name or email address.</p>
 <h2>Deleting and recovering data</h2>
