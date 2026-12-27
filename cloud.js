@@ -64,7 +64,9 @@ async function dailyBackup(){const d=new Date().toISOString().slice(0,10);const 
   const all={};Object.keys(mem).forEach(x=>{try{all[x]=JSON.parse(mem[x]);}catch(e){}});await backupFile(`IGRI-AMS-backup-${d}.json`,JSON.stringify({app:"IGRI AMS",user:user.email,date:d,data:all}));localStorage.setItem(k,d);}
 
 /* ---------- sync ---------- */
-function setStatus(state,msg){const was=status.state;status={state,at:Date.now(),msg:msg||""};const el=document.getElementById("ams-sync");if(el)el.innerHTML=statusText();const b=document.getElementById("ams-banner");if(b&&window.AMS_BANNER)b.outerHTML=window.AMS_BANNER();}
+function setStatus(state,msg){const was=status.state;status={state,at:Date.now(),msg:msg||""};const el=document.getElementById("ams-sync");if(el)el.innerHTML=statusText();window.AMS_PAINT&&window.AMS_PAINT();const b=document.getElementById("ams-banner");if(b&&window.AMS_BANNER)b.outerHTML=window.AMS_BANNER();}
+/* the short status for the light in the top bar */
+window.AMS_STATE=()=>user&&user.local?["wait","Only on this computer"]:({local:["ok","On this device"],syncing:["wait","Saving…"],ok:["ok","All saved"],offline:["wait","Offline"],error:["bad","Not saved to Drive"],auth:["bad","Reconnect Drive"]})[status.state];
 function schedule(k){clearTimeout(timers[k]);timers[k]=setTimeout(()=>flush(),1500);}
 function flush(){flushing=flushing.then(async()=>{const dirty=Object.keys(meta).filter(k=>meta[k].dirty);if(!dirty.length||!navigator.onLine){if(dirty.length)setStatus("offline");return;}
   setStatus("syncing");try{for(const k of dirty){if(mem[k]===undefined)await removeRemote(k);else await upload(k,mem[k]);}await dailyBackup().catch(()=>{});setStatus("ok");}catch(e){setStatus(e.message==="auth"?"auth":navigator.onLine?"error":"offline",e.message);}});return flushing;}
@@ -84,8 +86,8 @@ window.AMS_STORE={get:k=>mem[k]??null,
   set(k,v){if(mem[k]===v)return;mem[k]=v;idb&&idbPut("kv",k,v);if(user&&user.local)return;const m=meta[k]||(meta[k]={});m.dirty=true;idb&&idbPut("meta",k,m);schedule(k);},
   del(k){delete mem[k];idb&&idbPut("kv",k,undefined);if(user&&user.local)return;const m=meta[k]||(meta[k]={});m.dirty=true;schedule(k);}};
 function statusText(){const ago=s=>{const m=Math.round((Date.now()-s)/60000);return m<1?"just now":m<60?m+" min ago":Math.round(m/60)+" h ago";};
-  if(user&&user.local)return `<span style="color:#FCA5A5;font-weight:600">Only on this computer · not backed up</span>`;
-  const t={local:"On this device",syncing:"Saving to Google Drive…",ok:"Saved to Google Drive "+ago(status.at),offline:"Offline · will sync when online",error:"Could not reach Google Drive · will retry",auth:`<a href="#" style="color:#FCA5A5" onclick="event.preventDefault();AMS_RECONNECT()">Reconnect to Google Drive</a>`}[status.state];
+  if(user&&user.local)return `<span style="color:var(--bad);font-weight:600">Only on this computer · not backed up</span>`;
+  const t={local:"On this device",syncing:"Saving to Google Drive…",ok:"Saved to Google Drive "+ago(status.at),offline:"Offline · will sync when online",error:"Could not reach Google Drive · will retry",auth:`<a href="#" style="color:var(--bad)" onclick="event.preventDefault();AMS_RECONNECT()">Reconnect to Google Drive</a>`}[status.state];
   return `<span title="${user?user.email:""}">${t}</span>${user?`<br><span style="opacity:.8">${user.email.replace(/[<>&"]/g,"")}</span> · <a href="#" style="color:inherit" onclick="event.preventDefault();AMS_SIGNOUT()">Sign out</a>`:""}`;}
 window.AMS_RECONNECT=async()=>{try{await loadGis();await getToken("");flush();}catch(e){setStatus("auth");}};
 const dirtyCount=()=>Object.values(meta).filter(m=>m.dirty).length;
@@ -98,7 +100,7 @@ window.AMS_REAUTH=async()=>{if(!user||user.local)return true;try{await loadGis()
 window.AMS_STATUS=()=>`<span id="ams-sync">${statusText()}</span>`;
 window.AMS_SIGNOUT=async()=>{await flush().catch(()=>{});if(Object.values(meta).some(m=>m.dirty)&&!confirm("Some changes have not reached Google Drive yet. Sign out anyway? They stay on this device."))return;
   try{token&&google.accounts.oauth2.revoke(token,()=>{});}catch(e){}localStorage.removeItem(LAST);location.hash="";location.reload();};
-window.AMS_RELOAD=()=>{try{reg=readReg();db=load();if(db.demoGstins)seedDemoDir();render();}catch(e){}};
+window.AMS_RELOAD=()=>{try{bookRev++;reg=readReg();db=load();if(db.demoGstins)seedDemoDir();render();}catch(e){}};
 window.addEventListener("online",()=>{if(user&&!user.local)flush();});
 setInterval(()=>{if(user&&!user.local&&navigator.onLine&&token&&document.visibilityState==="visible")pull().then(c=>{if(c)window.AMS_RELOAD();return flush();}).catch(()=>{});},120000);
 setInterval(()=>{const el=document.getElementById("ams-sync");if(el)el.innerHTML=statusText();},30000);
@@ -123,22 +125,22 @@ window.AMS_TO_DRIVE=async()=>{
 const allowed=e=>!(CFG.allowedEmails&&CFG.allowedEmails.length)||CFG.allowedEmails.map(x=>x.toLowerCase()).includes((e||"").toLowerCase());
 
 /* ---------- sign-in screen ---------- */
-function gate(html){return new Promise(res=>{const d=document.createElement("div");d.id="ams-gate";d.style.cssText="position:fixed;inset:0;z-index:50;background:#141414;color:#fff;display:flex;align-items:center;justify-content:center;font-family:Inter,system-ui,sans-serif;padding:20px";d.innerHTML=html;document.body.appendChild(d);res(d);});}
+function gate(html){return new Promise(res=>{const d=document.createElement("div");d.id="ams-gate";d.style.cssText="position:fixed;inset:0;z-index:50;background:var(--bg);color:var(--ink);display:flex;align-items:flex-start;justify-content:center;overflow:auto;padding:max(20px,7vh) 16px 20px";d.innerHTML=html;document.body.appendChild(d);res(d);});}
 async function startLocal(){user={email:"this computer",local:true};idb=await openDb("local-device");Object.assign(mem,await idbAll("kv"));localStorage.setItem("igri-ams-mode","local");}
 async function startWith(email,profile){user={email,name:profile?.name||""};localStorage.setItem(LAST,email);localStorage.setItem("igri-ams-mode","drive");idb=await openDb(email);
   Object.assign(mem,await idbAll("kv"));Object.assign(meta,await idbAll("meta"));}
 window.AMS_BOOT=async function(){
   if(localStorage.getItem("igri-ams-mode")==="local"){await startLocal();return;}
   const last=localStorage.getItem(LAST);const gisReady=CFG.googleClientId?loadGis().catch(()=>null):null;
-  const g=await gate(`<div style="max-width:420px;text-align:center"><div style="display:inline-flex;width:64px;height:64px;border-radius:14px;background:#C62828;align-items:center;justify-content:center;font-weight:800;font-size:20px">AMS</div>
-<h1 style="font-size:26px;margin:16px 0 6px">IGRI AMS</h1><p style="color:#bbb;margin:0 0 22px">GST billing, accounts and income tax. Your books are kept on this device and in your own Google Drive.</p>
-<p style="color:#ddd;margin:0 0 10px;font-weight:600">Where should your books be kept?</p>
-<button id="ams-in" style="background:#fff;color:#111;border:0;border-radius:8px;min-height:52px;padding:8px 22px;font-size:16px;font-weight:600;cursor:pointer;width:100%">Sign in with Google<br><span style="font-weight:400;font-size:13px;color:#555">In your own Google Drive and on this device · recommended</span></button>
-<button id="ams-local" style="margin-top:10px;background:none;color:#ddd;border:1px solid #555;border-radius:8px;min-height:52px;padding:8px 22px;font-size:15px;cursor:pointer;width:100%">Use on this computer only<br><span style="font-size:13px;color:#F87171">Not backed up online · you can move it to Google Drive later</span></button>
-${last?`<div style="margin-top:14px"><button id="ams-off" style="background:none;color:#bbb;border:1px solid #444;border-radius:8px;height:38px;padding:0 16px;cursor:pointer">Continue offline as ${last.replace(/[<>&"]/g,"")}</button></div>`:""}
-<p id="ams-msg" style="color:#f99;min-height:20px;margin-top:14px"></p>
-<p style="color:#ccc;font-size:12px;text-align:left;border:1px solid #444;border-radius:8px;padding:10px">Your books stay with you: in your own Google Drive or on this computer. IGRI keeps no copy and cannot recover books that are deleted or lost, so keep your own backups.</p>
-<p style="color:#888;font-size:12px">AMS asks Google for your name and email, its own hidden folder in your Drive, and files it creates (the backups). It cannot see your other Drive files.</p></div>`);
+  const g=await gate(`<div class="card" style="max-width:460px;width:100%;padding:28px;display:grid;gap:12px"><div style="background:#fff;width:fit-content;padding:4px;border-radius:6px;margin:-4px"><img src="logo.svg" alt="IGRI" style="display:block;height:44px"></div>
+<div><h1>IGRI AMS</h1><p style="color:var(--muted);margin:4px 0 0">GST billing, accounts and income tax.</p></div>
+<h2 style="margin-top:8px">Where should your books be kept?</h2>
+<button id="ams-in" class="btn pri" style="min-height:62px;display:block;text-align:left">Sign in with Google<br><span style="font-weight:400;font-size:14.5px">In your own Google Drive and on this device, recommended</span></button>
+<button id="ams-local" class="btn" style="min-height:62px;display:block;text-align:left">Use on this computer only<br><span style="font-weight:400;font-size:14.5px;color:var(--bad)">Not backed up online. You can move it to Google Drive later.</span></button>
+${last?`<button id="ams-off" class="btn">Continue offline as ${last.replace(/[<>&"]/g,"")}</button>`:""}
+<p id="ams-msg" role="status" style="color:var(--bad);min-height:22px;margin:0"></p>
+<div class="note">Your books stay with you: in your own Google Drive or on this computer. IGRI keeps no copy and cannot recover books that are deleted or lost, so keep your own backups.</div>
+<p class="sub" style="margin:0">AMS asks Google for your name and email, its own hidden folder in your Drive, and files it creates (the backups). It cannot see your other Drive files.</p></div>`);
   if(!CFG.googleClientId){g.querySelector("#ams-msg").textContent="This copy of IGRI AMS has no Google client ID yet. Add it to config.js (see the setup guide).";}
   await new Promise(done=>{
     g.querySelector("#ams-local").onclick=async()=>{await startLocal();g.remove();done();};
@@ -147,7 +149,7 @@ ${last?`<div style="margin-top:14px"><button id="ams-off" style="background:none
       try{if(!window.google?.accounts?.oauth2)await (gisReady||loadGis());if(!window.google?.accounts?.oauth2)throw new Error("gis");await getToken(last?"":"consent");
         const p=await (await api("https://www.googleapis.com/oauth2/v3/userinfo")).json();
         if(!allowed(p.email)){msg.textContent=`${p.email} is not on this AMS's list of users. Ask the administrator to add you.`;return;}
-        await startWith(p.email,p);msg.style.color="#bbb";msg.textContent="Fetching your books from Google Drive…";
+        await startWith(p.email,p);msg.style.color="var(--muted)";msg.textContent="Fetching your books from Google Drive…";
         try{await pull();}catch(e){setStatus("error",e.message);}
         g.remove();setStatus("ok");flush();done();
       }catch(e){msg.textContent=e.message==="gis"?"Could not reach Google. Check the internet connection, or continue offline.":"Sign-in was not completed. Try again.";}};
