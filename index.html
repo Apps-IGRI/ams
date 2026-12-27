@@ -23,11 +23,11 @@
 --pri:#8cbcf4;--pri2:#a8cdf8;--pri-on:#0d1a29;--pri-soft:#1c3145;--hero:#1c3452;--in:#4a8fe0;--out:#c98500;color-scheme:dark}
 :root[data-mode=dark][data-theme=igri]{--pri:#f0a29b;--pri2:#f6bbb5;--pri-on:#2b0d0a;--pri-soft:#432420;--info:#f6bbb5;--info-soft:#432420;--hero:#2e2526}
 :root[data-mode=dark][data-theme=teal]{--pri:#7fd6cb;--pri2:#9fe3da;--pri-on:#06211e;--pri-soft:#17393a;--info:#9fe3da;--info-soft:#17393a;--hero:#123f3c}
-/* One hue makes all the tints of a section, so every colour in the palette is equally light and equally readable. */
-.s-sales{--h:var(--h-sales);--c:var(--c-sales)}.s-purch{--h:var(--h-purch);--c:var(--c-purch)}.s-stock,.s-masters{--h:var(--h-stock);--c:var(--c-stock)}.s-bank{--h:var(--h-bank);--c:var(--c-bank)}.s-acc{--h:var(--h-acc);--c:var(--c-acc)}.s-tax{--h:var(--h-tax);--c:var(--c-tax)}
+/* Section colours, set from HUES: --m the bright colour, --o the text on it, --l the light box, --d the deep one (the box in dark, the text in light). */
+.s-sales{--m:var(--m-sales);--o:var(--o-sales);--l:var(--l-sales);--d:var(--d-sales)}.s-purch{--m:var(--m-purch);--o:var(--o-purch);--l:var(--l-purch);--d:var(--d-purch)}.s-stock,.s-masters{--m:var(--m-stock);--o:var(--o-stock);--l:var(--l-stock);--d:var(--d-stock)}.s-bank{--m:var(--m-bank);--o:var(--o-bank);--l:var(--l-bank);--d:var(--d-bank)}.s-acc{--m:var(--m-acc);--o:var(--o-acc);--l:var(--l-acc);--d:var(--d-acc)}.s-tax{--m:var(--m-tax);--o:var(--o-tax);--l:var(--l-tax);--d:var(--d-tax)}
 main,.s-plain,.s-admin{--sec:var(--info);--sec-bg:var(--info-soft)}
-.s-sales,.s-purch,.s-stock,.s-masters,.s-bank,.s-acc,.s-tax,.sw{--sec:oklch(.42 calc(.105*var(--c)) var(--h));--sec-bg:oklch(.958 calc(.03*var(--c)) var(--h));--sec-top:oklch(.885 calc(.068*var(--c)) var(--h));--sec-main:oklch(.8 calc(.105*var(--c)) var(--h))}
-:root[data-mode=dark] :is(.s-sales,.s-purch,.s-stock,.s-masters,.s-bank,.s-acc,.s-tax,.sw){--sec:oklch(.85 calc(.085*var(--c)) var(--h));--sec-bg:oklch(.295 calc(.04*var(--c)) var(--h));--sec-top:oklch(.42 calc(.07*var(--c)) var(--h));--sec-main:oklch(.8 calc(.1*var(--c)) var(--h))}
+.s-sales,.s-purch,.s-stock,.s-masters,.s-bank,.s-acc,.s-tax,.sw{--sec:var(--d);--sec-bg:var(--l)}
+:root[data-mode=dark] :is(.s-sales,.s-purch,.s-stock,.s-masters,.s-bank,.s-acc,.s-tax,.sw){--sec:var(--l);--sec-bg:var(--d)}
 
 *{box-sizing:border-box}
 body{margin:0;font:15.5px/1.45 'Anek Latin','Segoe UI',system-ui,-apple-system,Roboto,sans-serif;background:var(--bg);color:var(--ink);overflow-x:clip}
@@ -127,16 +127,16 @@ input[type=checkbox],input[type=radio]{accent-color:var(--pri)}
 /* ---- the flowchart ---- */
 .flow{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;align-items:start}
 .lcol{display:flex;flex-direction:column;gap:16px;min-width:0}
-.lane{display:flex;flex-direction:column;background:color-mix(in srgb,var(--sec-bg) 22%,var(--card));border:1px solid color-mix(in srgb,var(--sec) 32%,var(--card));border-radius:var(--round);padding:0 14px 14px;scroll-margin-top:calc(var(--head) + 12px)}
-.lane h2{display:flex;align-items:center;gap:10px;margin:0 -14px 14px;padding:10px 14px;border-radius:11px 11px 0 0;background:var(--sec-top);color:color-mix(in srgb,var(--sec) 35%,var(--ink))}
+.lane{display:flex;flex-direction:column;background:color-mix(in srgb,var(--sec-bg) 22%,var(--card));border:1px solid color-mix(in srgb,var(--m) 45%,var(--card));border-radius:var(--round);padding:0 14px 14px;scroll-margin-top:calc(var(--head) + 12px)}
+.lane h2{display:flex;align-items:center;gap:10px;margin:0 -14px 14px;padding:10px 14px;border-radius:11px 11px 0 0;background:var(--m);color:var(--o)}
 .lane h2 .badge{line-height:22px}
 .trow{display:flex;gap:10px}.trow>*{flex:1 1 0;min-width:0}
 .tile{position:relative;display:flex;flex-direction:column;justify-content:center;gap:1px;min-height:60px;padding:8px 12px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink);text-align:left;cursor:pointer;line-height:1.25}
 .tile b{font-size:15.5px;font-weight:650}.tile span{font-size:13.5px;color:var(--muted)}
-.lane .tile{background:var(--sec-bg);border-color:color-mix(in srgb,var(--sec) 20%,var(--sec-bg))}.lane .tile span{color:color-mix(in srgb,var(--ink) 80%,var(--sec-bg))}
+.lane .tile{background:var(--sec-bg);border-color:color-mix(in srgb,var(--m) 38%,var(--sec-bg))}.lane .tile span{color:color-mix(in srgb,var(--ink) 80%,var(--sec-bg))}
 .lane .tile:hover{border-color:var(--sec)}
-.lane .tile.key{background:color-mix(in srgb,var(--sec) 9%,var(--sec-bg));border-color:color-mix(in srgb,var(--sec) 55%,var(--sec-bg))}.tile.key b{color:var(--sec)}.lane .tile.key span{color:var(--ink)}
-.lane .tile.big{min-height:70px;background:var(--sec-main);border-color:var(--sec-main);color:#14202e}.tile.big b{font-size:17.5px}.lane .tile.big span{color:inherit}.lane .tile.big:hover{border-color:var(--sec)}
+.lane .tile.key{background:var(--m);border-color:var(--m);color:var(--o)}.lane .tile.key span{color:inherit}.lane .tile.key:hover{border-color:var(--sec)}
+.lane .tile.big{min-height:70px;background:var(--m);border-color:var(--m);color:var(--o)}.tile.big b{font-size:17.5px}.lane .tile.big span{color:inherit}.lane .tile.big:hover{border-color:var(--sec)}
 .lane .tile.hot{background:var(--new-soft);border-color:transparent;box-shadow:inset 4px 0 0 var(--new);padding-left:15px}.tile.hot b{color:var(--ink);padding-right:26px}.lane .tile.hot span{color:color-mix(in srgb,var(--ink) 78%,var(--new-soft))}.lane .tile.hot:hover{border-color:var(--new)}
 .tile i{position:absolute;top:7px;right:8px;min-width:22px;padding:0 6px;border-radius:11px;font-style:normal;font-size:13px;line-height:22px;font-weight:700;text-align:center;background:var(--new);color:var(--on-new)}
 .arr{position:relative;height:20px}.arr svg{position:absolute;inset:0;width:100%;height:15px;overflow:visible;fill:none;stroke:var(--line2);stroke-width:1.6}.arr svg *{vector-effect:non-scaling-stroke}
@@ -180,10 +180,11 @@ input[type=checkbox],input[type=radio]{accent-color:var(--pri)}
 
 :root[data-mode=dark] .tabs .tab.on{background:#33465c;color:#fff}
 .f>*{min-width:0}
-.hues{display:flex;align-items:center;gap:8px 16px;padding:9px 0;border-top:1px solid var(--line)}.hues .row{gap:6px;margin:0;flex:1}.huename{flex:0 0 200px;padding:9px 12px;border-radius:9px;background:var(--sec-top);color:color-mix(in srgb,var(--sec) 35%,var(--ink));font-weight:650}
-.sw{width:36px;height:36px;border-radius:50%;border:1px solid color-mix(in srgb,var(--sec) 45%,var(--sec-top));background:linear-gradient(135deg,var(--sec-bg) 50%,var(--sec-main) 50%);cursor:pointer;padding:0}.sw[aria-checked=true]{outline:3px solid var(--ink);outline-offset:2px}.sw:focus-visible{outline:3px solid var(--pri);outline-offset:2px}
+:root[data-mode=dark] .lane .tile.hot{background:#ffd95a;color:#191713;box-shadow:inset 4px 0 0 #b98500}:root[data-mode=dark] .lane .tile.hot :is(b,span){color:#191713}:root[data-mode=dark] .lane .tile.hot i{background:#191713;color:#ffd95a}
+.hues{display:flex;align-items:center;gap:8px 16px;padding:9px 0;border-top:1px solid var(--line)}.hues .row{gap:6px;margin:0;flex:1}.huename{flex:0 0 200px;padding:9px 12px;border-radius:9px;background:var(--m);color:var(--o);font-weight:650}
+.sw{width:36px;height:36px;border-radius:50%;border:1px solid var(--m);background:linear-gradient(135deg,var(--sec-bg) 34%,var(--m) 34%);cursor:pointer;padding:0}.sw[aria-checked=true]{outline:3px solid var(--ink);outline-offset:2px}.sw:focus-visible{outline:3px solid var(--pri);outline-offset:2px}
 @media(max-width:720px){.hues{flex-direction:column;align-items:stretch}.huename{flex:none}.hues .row{display:grid;grid-template-columns:repeat(6,1fr);justify-items:center;gap:10px 4px}.sw{width:40px;height:40px}}
-:root .lanepick{gap:6px;padding:0;background:none}:root .lanepick .tab{background:var(--sec-bg);color:var(--sec);font-weight:600}:root .tabs.lanepick .tab.on{background:var(--sec-main);color:#14202e;box-shadow:none}
+:root .lanepick{gap:6px;padding:0;background:none}:root .lanepick .tab{background:var(--sec-bg);color:var(--sec);font-weight:600}:root .tabs.lanepick .tab.on{background:var(--m);color:var(--o);box-shadow:none}
 @media(max-width:1180px){.card{overflow-x:auto}}
 @media(max-width:720px){.t td:not(.n):not(:has(input)):nth-child(-n+2){min-width:112px}.t td:has(input),.t td:has(select){min-width:120px}#modal .t td select{min-width:130px}#modal .card,.dlg,#modal>div{overflow-x:auto}}
 </style>
@@ -681,11 +682,12 @@ const ROUTE_SEC={sales:"sales",invoice:"sales",quote:"sales",proforma:"sales",pu
 const ROUTE_NAV={invoice:"sales",quote:"sales",proforma:"sales",cn:"sales",sdn:"sales",so:"sales",dc:"sales",bill:"purchases",pdn:"purchases",po:"purchases",statement:"parties",check:"parties",migrate:"settings"};
 let prefs={mode:"light",theme:"office",sections:true,v:2};try{const p=JSON.parse(localStorage.getItem("igri-ams-prefs")||"{}");/* choices made before the Office look start afresh, light */if(p.v===2)Object.assign(prefs,p);}catch(e){}
 const darkMQ=window.matchMedia?matchMedia("(prefers-color-scheme: dark)"):null;
-/* Section colours: a name, its hue, and how much colour. Nothing near yellow, which is kept for what needs you now. */
-const HUES={green:["Green",150,1],mint:["Mint",174,.85],aqua:["Aqua",205,.8],sky:["Sky",236,1],blue:["Blue",262,1],violet:["Violet",292,1],lilac:["Lilac",322,1],pink:["Pink",352,1],coral:["Coral",24,1],peach:["Peach",52,1.05],olive:["Olive",124,1],grey:["Grey",255,.22]};
-const HUE_SECS=[["sales","Sales","green"],["purch","Purchases","peach"],["stock","Stock","violet"],["bank","Bank and cash","aqua"],["acc","Accounts and reports","pink"],["tax","GST and income tax","blue"]];
-const hueOf=k=>HUES[prefs.hues?.[k]]?prefs.hues[k]:HUE_SECS.find(x=>x[0]===k)[2];
-function applyLook(){const d=document.documentElement;HUE_SECS.forEach(([k])=>{const u=HUES[hueOf(k)];d.style.setProperty("--h-"+k,u[1]);d.style.setProperty("--c-"+k,u[2]);});d.dataset.theme=prefs.theme;d.dataset.mode=prefs.mode==="auto"?(darkMQ&&darkMQ.matches?"dark":"light"):prefs.mode;}
+/* Section colours: name, bright colour, text on it, light box, deep box. Nothing yellow, which is kept for what needs you now. */
+const HUES={green:["Green","#15803d","#fff","#d1f8dd","#14532d"],lime:["Light green","#84cc16","#14202e","#e2f8b8","#33620b"],teal:["Teal","#0a8176","#fff","#c8f6ee","#134e4a"],cyan:["Cyan","#22d3ee","#14202e","#cbf6fd","#155468"],sky:["Sky blue","#0277b6","#fff","#d2ecfe","#0c4a6e"],blue:["Blue","#1d4ed8","#fff","#d7e6ff","#1e3a8a"],indigo:["Indigo","#4338ca","#fff","#dfe1ff","#312e81"],purple:["Purple","#6d28d9","#fff","#e8dcff","#4c1d95"],magenta:["Magenta","#a21caf","#fff","#f9dbff","#701a75"],pink:["Pink","#d61f69","#fff","#fdd9e9","#831843"],red:["Red","#dc2626","#fff","#ffdada","#7f1d1d"],orange:["Orange","#f97316","#14202e","#ffe2c8","#7c2d12"]};
+const HUE_SECS=[["sales","Sales","green"],["purch","Purchases","red"],["stock","Stock","purple"],["bank","Bank and cash","teal"],["acc","Accounts and reports","lime"],["tax","GST and income tax","blue"]];
+/* kept under "cols": choices from the first palette ("hues") are dropped with it */
+const hueOf=k=>HUES[prefs.cols?.[k]]?prefs.cols[k]:HUE_SECS.find(x=>x[0]===k)[2];
+function applyLook(){const d=document.documentElement;HUE_SECS.forEach(([k])=>{const u=HUES[hueOf(k)];["m","o","l","d"].forEach((x,i)=>d.style.setProperty(`--${x}-${k}`,u[i+1]));});d.dataset.theme=prefs.theme;d.dataset.mode=prefs.mode==="auto"?(darkMQ&&darkMQ.matches?"dark":"light"):prefs.mode;}
 function setPref(k,v){prefs[k]=v;try{localStorage.setItem("igri-ams-prefs",JSON.stringify(prefs));}catch(e){}applyLook();render();}
 applyLook();if(darkMQ&&darkMQ.addEventListener)darkMQ.addEventListener("change",()=>{if(prefs.mode==="auto"){applyLook();}});
 /* ---------- navigation ---------- */
@@ -768,8 +770,8 @@ const ADDS=[["sales","Sales invoice","go('invoice')","sales","F8"],["purchases",
 const addsOpen=()=>ADDS.filter(a=>can(a[0])&&!(a[2].includes("journalDlg")&&myRank()<2)&&!(a[2].includes("'pay'")&&myRank()<2));
 const shut=x=>`modal('');${x}`;
 const OFFICE_ACTIONS={
-  hueDlg(){modal(`<h2>Section colours</h2><p class="sub" style="margin:0 0 6px">Pick a colour for each part of Home. If another part already has it, the two change places, so no two look the same.</p>${HUE_SECS.map(([k,l])=>`<div class="hues"><div class="huename s-${k}">${l}</div><div class="row" role="radiogroup" aria-label="${l}">${Object.entries(HUES).map(([u,[n,h,c]])=>`<button class="sw" role="radio" aria-checked="${hueOf(k)===u}" title="${n}" aria-label="${n}" style="--h:${h};--c:${c}" onclick="App.setHue('${k}','${u}')"></button>`).join("")}</div></div>`).join("")}<div class="row"><button class="btn pri" onclick="modal('')">Done</button><button class="btn" onclick="setPref('hues',null);App.hueDlg()">Back to the AMS colours</button></div>`);},
-  setHue(k,u){const now=Object.fromEntries(HUE_SECS.map(([x])=>[x,hueOf(x)]));const other=Object.keys(now).find(x=>x!==k&&now[x]===u);if(other)now[other]=now[k];now[k]=u;const box=document.querySelector(".dlg"),y=box?box.scrollTop:0;setPref("hues",now);App.hueDlg();const b=document.querySelector(`.hues [onclick="App.setHue('${k}','${u}')"]`);if(b)b.focus();const n=document.querySelector(".dlg");if(n)n.scrollTop=y;},
+  hueDlg(){modal(`<h2>Section colours</h2><p class="sub" style="margin:0 0 6px">Pick a colour for each part of Home. If another part already has it, the two change places, so no two look the same.</p>${HUE_SECS.map(([k,l])=>`<div class="hues"><div class="huename s-${k}">${l}</div><div class="row" role="radiogroup" aria-label="${l}">${Object.entries(HUES).map(([u,[n,m,o,l,d]])=>`<button class="sw" role="radio" aria-checked="${hueOf(k)===u}" title="${n}" aria-label="${n}" style="--m:${m};--o:${o};--l:${l};--d:${d}" onclick="App.setHue('${k}','${u}')"></button>`).join("")}</div></div>`).join("")}<div class="row"><button class="btn pri" onclick="modal('')">Done</button><button class="btn" onclick="setPref('cols',null);App.hueDlg()">Back to the AMS colours</button></div>`);},
+  setHue(k,u){const now=Object.fromEntries(HUE_SECS.map(([x])=>[x,hueOf(x)]));const other=Object.keys(now).find(x=>x!==k&&now[x]===u);if(other)now[other]=now[k];now[k]=u;const box=document.querySelector(".dlg"),y=box?box.scrollTop:0;setPref("cols",now);App.hueDlg();const b=document.querySelector(`.hues [onclick="App.setHue('${k}','${u}')"]`);if(b)b.focus();const n=document.querySelector(".dlg");if(n)n.scrollTop=y;},
   addDlg(){modal(`<h2>What do you want to add?</h2><div class="tiles">${addsOpen().map(a=>`<button onclick="${shut(a[2])}">${icon(a[3])}<span>${a[1]}</span>${a[4]?`<span class="kbd">${a[4]}</span>`:""}</button>`).join("")}</div><div class="row"><button class="btn" onclick="modal('')">Close</button></div>`);},
   moreDlg(){modal(`<h2>All sections</h2><div class="tiles">${navItems().filter(x=>x[0]!=="-"&&canRoute(x[0])).map(([k,l,n])=>`<button onclick="${shut(`go('${k}')`)}">${icon(k)}<span>${l}</span>${n?`<b class="badge">${n}</b>`:""}</button>`).join("")}</div><div class="row"><button class="btn" onclick="modal('')">Close</button></div>`);},
   meDlg(){const dark=document.documentElement.dataset.mode==="dark";const list=reg.list.filter(c=>c.name||c.id===reg.current);
@@ -941,7 +943,7 @@ function viewHome(){const LN=flowLanes().map(L=>({...L,rows:L.rows.map(r=>r.filt
 <div class="quick">${[["sales","Invoice","go('invoice')"],["purchases","Bill","go('bill')"],["expenses","Expense","App.expenseDlg()"],["receive","Receive","App.receiveDlg()"],["more","More","App.addDlg()"]].map(([i,l,a])=>`<button onclick="${a}">${icon(i)}${l}</button>`).join("")}</div>
 <div class="tabs lanepick" role="tablist" aria-label="Part of the flowchart">${LN.map(L=>`<button class="tab s-${L.k}${L.k===lane?" on":""}" onclick="App.pickLane('${L.k}')">${L.t}</button>`).join("")}</div>
 <div class="flow one" role="navigation" aria-label="Workflow map">${[["sales","bank"],["purch","acc"],["stock","tax"]].map(col=>`<div class="lcol">${col.map(k=>LN.find(L=>L.k===k)).filter(Boolean).map(L=>{const w=L.rows.flat().reduce((a,t)=>a+(t.hot||t.badge?1:0),0);return `<div class="lane s-${L.k}${L.k===lane?" show":""}" id="lane-${L.k}" style="order:${LN.indexOf(L)}"><h2>${icon(L.ic)}${L.t}${w?`<b class="badge" title="Steps that need you">${w}</b>`:""}</h2>${L.rows.map((r,i)=>(i?flowArrow(Math.min(2,L.rows[i-1].length),Math.min(2,r.length)):"")+(r.length>1?`<div class="trow">${r.map(flowTile).join("")}</div>`:flowTile(r[0]))).join("")}${L.k==="purch"?`<input id="home-rb" type="file" accept="image/*,application/pdf" multiple style="display:none" onchange="App.readBill(this)">`:""}<button class="next" onclick="App.toLane('${L.next[0]}')">Next: <b>${L.next[1]}</b> ›</button></div>`;}).join("")}</div>`).join("")}</div>
-<div class="legend"><span><i style="background:var(--new)"></i>Yellow needs you now, with how many</span><span>The strongest box in each section is its main step</span><button class="btn sm" onclick="App.hueDlg()">Choose section colours</button></div>`;}
+<div class="legend"><span><i style="background:var(--new)"></i>Yellow needs you now, with how many</span><span>The bright boxes are the main steps</span><button class="btn sm" onclick="App.hueDlg()">Choose section colours</button></div>`;}
 
 /* ---------- customer and vendor accounts: what they owe, how they pay, what was said ---------- */
 function payHabit(pid){const D=[];db.invoices.filter(i=>i.partyId===pid&&i.due).forEach(i=>{const R=db.receipts.filter(r=>r.invId===i.id);if(!R.length||invBal(i)>0.5)return;D.push(Math.round((new Date(R.map(r=>r.date).sort().slice(-1)[0])-new Date(i.due))/864e5));});
