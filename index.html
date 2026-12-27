@@ -234,51 +234,74 @@ function validGstin(g){g=(g||"").toUpperCase();return /^[0-9]{2}[A-Z]{5}[0-9]{4}
 const makeGstin=s14=>s14+gstinCheckChar(s14);
 const PAN_TYPES={C:"Company",P:"Proprietorship (individual)",F:"Partnership firm or LLP",H:"Hindu Undivided Family",A:"Association of Persons",T:"Trust",B:"Body of Individuals",G:"Government",L:"Local authority",J:"Artificial juridical person"};
 function gstinOffline(g){g=g.toUpperCase();const pan=g.slice(2,12);return{state:g.slice(0,2),pan,panType:PAN_TYPES[pan[3]]||"Other",regNo:g[12]};}
-/* Live lookup: the website asks Appyflow (appyflow.in) straight from the browser, with a key each AMS user gets from
-   Appyflow and pays for. The key is kept beside the books, never in this code, the exports or the daily backup file.
-   Only the GSTIN is sent. Answers are kept until the page closes, so asking twice costs one lookup.
-   The edition inside Claude cannot reach other websites, so there the pasted portal text is the way. */
-const GST_KEY="igri-ams-gstkey",GST_URL="https://appyflow.in/api/verifyGST";
-const GST_LOOKUP={demo:{},seen:{}};
-const gstLive=()=>!!window.AMS_CLOUD;
-const gstKey=()=>gstLive()?lsGet(GST_KEY)||"":"";
-const TITLE_KEEP=/^(LLP|II|III|IV|MIDC|GIDC|SEZ|NH|SH|RCC|IT|TV|USA|UK)$/;
+/* Live lookup: the website asks IGRI's small lookup service (gst-service in this repository), which holds the provider's
+   key. Only the GSTIN is sent, with a Google token that shows who is asking and cannot open Google Drive. The service
+   answers with a pass that is kept on this device for 30 days. The edition inside Claude cannot reach other websites. */
+const GST_LOOKUP={demo:{},seen:{}},GST_PASS="igri-ams-gst-pass";
+const gstUrl=()=>window.AMS_CLOUD&&window.AMS_CONFIG&&window.AMS_CONFIG.gstLookup||"";
+const gstPass=v=>{try{if(v===undefined)return localStorage.getItem(GST_PASS)||"";v?localStorage.setItem(GST_PASS,v):localStorage.removeItem(GST_PASS);}catch(e){}return v||"";};
+const TITLE_KEEP=/^(LLP|II|III|IV|MIDC|GIDC|TTC|SEZ|NH|SH|RCC|IT|TV|USA|UK)$/;
 /* The register writes in capitals; addresses read better in normal case. Names are left as registered. */
 const calmCaps=t=>/[a-z]/.test(t)?t:t.toLowerCase().replace(/[a-z0-9][a-z0-9']*/g,w=>TITLE_KEEP.test(w.toUpperCase())?w.toUpperCase():w[0].toUpperCase()+w.slice(1));
-function gstinFromApi(t){const S=x=>x==null?"":String(x).replace(/\s+/g," ").trim();const a=(t.pradr&&t.pradr.addr)||{};
-  const city=calmCaps(S(a.city)||S(a.dst)||S(a.loc)),sc=S(t.gstin).slice(0,2),state=STATES[sc]?sc:"";const pin=/^\d{6}$/.test(S(a.pncd))?S(a.pncd):"";
-  const parts=[];[a.flno,a.bno,a.bnm,a.st,a.landMark,a.loc,a.city,a.dst].map(S).filter(Boolean).map(calmCaps).concat(state?STATES[state]:S(a.stcd),pin).filter(Boolean).forEach(x=>{if(!parts.some(y=>y.toLowerCase()===x.toLowerCase()))parts.push(x);});
-  return{name:S(t.lgnm),tradeName:S(t.tradeNam),regDate:S(t.rgdt),constitution:S(t.ctb),gstStatus:S(t.sts),taxpayerType:S(t.dty),address:parts.join(", "),pincode:pin,city,state};}
-async function gstinAsk(g,key){
+function gstinTidy(d,g){const S=x=>x==null?"":String(x).replace(/\s+/g," ").trim();const sc=g.slice(0,2),st=STATES[sc],pin=/^\d{6}$/.test(S(d.pincode))?S(d.pincode):"";
+  const parts=[];(Array.isArray(d.parts)&&d.parts.length?d.parts:S(d.address).split(",")).map(S).filter(x=>x&&x!==pin&&x.toLowerCase()!==st.toLowerCase()).map(calmCaps).forEach(x=>{if(!parts.some(y=>y.toLowerCase()===x.toLowerCase()))parts.push(x);});
+  return{name:S(d.name),tradeName:S(d.tradeName),regDate:S(d.regDate),constitution:S(d.constitution),gstStatus:S(d.gstStatus),taxpayerType:S(d.taxpayerType),address:parts.length?parts.concat(st,pin||[]).join(", "):"",pincode:pin,city:calmCaps(S(d.city)),state:sc};}
+async function gstCall(path,opt){const stop=new AbortController(),timer=setTimeout(()=>stop.abort(),25000);
+  try{const r=await fetch(gstUrl()+path,{...opt,signal:stop.signal,referrerPolicy:"no-referrer",credentials:"omit"});const j=await r.json();return r.ok?j:{error:j&&j.error||"down"};}catch(e){return{error:"down"};}finally{clearTimeout(timer);}}
+async function gstinAsk(g){
   if(navigator.onLine===false)return{ok:false,why:"offline"};
-  const stop=new AbortController(),timer=setTimeout(()=>stop.abort(),20000);
-  try{const r=await fetch(GST_URL,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({gstNo:g,key_secret:key}),signal:stop.signal,referrerPolicy:"no-referrer",credentials:"omit"});
-    const j=await r.json();const t=j&&j.taxpayerInfo;
-    if(j&&!j.error&&t&&t.lgnm){if(String(t.gstin||"").toUpperCase()!==g)return{ok:false,why:"failed"};return{ok:true,data:gstinFromApi(t),source:"the GST register"};}
-    return{ok:false,why:"said",msg:String(j&&j.message||"").slice(0,200)};
-  }catch(e){return{ok:false,why:"failed"};}finally{clearTimeout(timer);}}
+  for(let again=0;again<2;again++){
+    if(!gstPass()){let t="";try{t=await window.AMS_WHO_TOKEN();}catch(e){return{ok:false,why:"signin"};}
+      const s=await gstCall("/session",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({token:t})});if(!s.session)return{ok:false,why:s.error};gstPass(s.session);}
+    const r=await gstCall("/gst/"+g,{headers:{Authorization:"Bearer "+gstPass()}});
+    if(r.data&&r.data.name&&r.data.gstin===g)return{ok:true,data:gstinTidy(r.data,g),source:"the GST register",left:r.left};
+    if(r.error==="signin"){gstPass("");if(!again)continue;}
+    return{ok:false,why:r.error||"down"};}}
 async function gstinLookup(g){
   const d=GST_LOOKUP.demo[g];if(d)return{ok:true,data:d,source:"the demo directory (sample data)"};
-  if(!gstLive())return{ok:false,why:"claude"};const key=gstKey();if(!key)return{ok:false,why:"nokey"};
+  if(!window.AMS_CLOUD)return{ok:false,why:"claude"};if(!gstUrl())return{ok:false,why:"off"};
   if(GST_LOOKUP.seen[g])return GST_LOOKUP.seen[g];
-  const r=await gstinAsk(g,key);if(r.ok)GST_LOOKUP.seen[g]=r;return r;
+  const r=await gstinAsk(g);if(r.ok)GST_LOOKUP.seen[g]=r;return r;
 }
 /* What went wrong, in plain words. */
-function gstinWhy(r){return{claude:"<b>AMS inside Claude cannot reach the GST register.</b> The website ams.igri.in can fill these details by itself.",
-  nokey:`<b>Automatic filling is not set up yet.</b> ${secOn()&&who&&who.role!=="owner"?"The owner can turn it on":"Turn it on"} in Settings, under Filing partners.`,
+function gstinWhy(r){return{claude:"<b>AMS inside Claude cannot reach the GST register.</b> The website ams.igri.in fills these details by itself.",off:"<b>Automatic filling is not switched on yet.</b>",
   offline:"<b>This device is offline</b>, so the GST register could not be asked.",
-  said:`<b>The lookup service could not fill this one.</b>${r.msg?` It said: “${h(r.msg)}”.`:""}`}[r.why]||"<b>The lookup service did not answer.</b> Try Fetch details again in a minute.";}
-function parsePortalText(t){
+  signin:"<b>Google needs to confirm who you are first.</b> Press Fetch details and choose your account in the Google window. This is needed about once a month.",
+  notallowed:"<b>Your Google account is not on the list for GST lookups.</b> Ask IGRI to add it.",
+  notfound:"<b>The GST register has no record of this GSTIN.</b> Check it with the customer or vendor.",
+  limit_you:"<b>You have reached today's limit for lookups.</b> It starts again tomorrow.",limit_all:"<b>The shared limit for lookups has been reached.</b> Please tell IGRI.",
+  credits:"<b>IGRI's lookup credits have run out.</b> Please tell IGRI.",key:"<b>The lookup service needs attention from IGRI.</b> Please tell IGRI."}[r.why]||"<b>The lookup service did not answer.</b> Try Fetch details again in a minute.";}
+/* Free pages where a person can look up a GSTIN and copy the result. AMS only opens them; it never reads them itself. */
+const GST_PAGES=[["GST portal (official)","https://services.gst.gov.in/services/searchtp"],["Masters India","https://www.mastersindia.co/gst-number-search-and-gstin-verification/"],["Tally","https://tallysolutions.com/business-tools-templates/gstin-verification-search/"]];
+/* Reads text copied from the GST portal or a search page. A label counts only when it stands at the start of its own line,
+   because these pages also mention "trade name" or "taxpayer type" in their articles. */
+const GST_LABELS={name:["legal name of business","legal name","business name"],tradeName:["trade name"],regDate:["effective date of registration","date of registration","registration date","registered on","registered"],constitution:["constitution of business","constitution","entity type"],
+  gstStatus:["gstin / uin status","gstin/uin status","gstin status","status"],taxpayerType:["taxpayer type","registration type"],address:["principal place of business","address"],pincode:["pincode","pin code"],gstin:["gstin of the tax payer","gstin of the taxpayer","gstin/uin","gstin"],
+  _:["administrative office","other office","additional place of business","nature of business activities","nature of business","nature of core business activity","dealing in goods and services","date of cancellation","state jurisdiction","centre jurisdiction","center jurisdiction","jurisdiction","department code","pan","gst return status","whether aadhaar authenticated","whether e-kyc verified","aadhaar authenticated","checked on"]};
+function parseGstText(t){
+  const L=String(t).replace(/\u00a0/g," ").split(/\r?\n/).map(x=>x.trim()).filter(Boolean);const by={};Object.entries(GST_LABELS).forEach(([k,a])=>a.forEach(l=>by[l]=k));
+  const lab=x=>{const m=x.match(/^([^\t:]+?)\s*(?:[\t:]\s*(.*))?$/);const k=m&&by[m[1].toLowerCase().replace(/\s+/g," ")];return k?{k,v:(m[2]||"").trim(),own:x.includes("\t")||/:\s*\S/.test(x)}:null;};
+  const fits={gstStatus:v=>/^(active|inactive|cancel|suspend|provisional)/i.test(v),regDate:v=>/^\d{2}[\/-]\d{2}[\/-]\d{4}/.test(v),address:v=>v.includes(","),pincode:v=>/^\d{6}$/.test(v),gstin:v=>validGstin(v.split(/\s/)[0])};
+  const o={};
+  L.forEach((x,i)=>{const a=lab(x);if(!a||a.k==="_"||o[a.k])return;let v=a.v.split("\t")[0].trim();if(!v&&!a.own&&L[i+1]&&!lab(L[i+1]))v=L[i+1].split("\t")[0].trim();if(v&&(!fits[a.k]||fits[a.k](v)))o[a.k]=v;});
+  /* ExpressGST and KDK show the legal name without a label, just above the GSTIN */
+  if(!o.name){const i=L.findIndex(x=>/^GSTIN\s*:\s*[0-9A-Z]{15}$/i.test(x)||/^[0-9A-Z]{15}\s*·/i.test(x));if(i>0&&!lab(L[i-1])){o.name=L[i-1];if(!o.gstin)o.gstin=(L[i].match(/[0-9A-Z]{15}/i)||[""])[0];}}
+  if(!o.name){const f=parseFlatGst(t);if(!f.name||f.name.length>200)return{};Object.assign(o,Object.fromEntries(Object.entries(f).filter(([k,v])=>v&&!o[k])));}
+  o.gstin=(o.gstin||"").split(/\s/)[0].toUpperCase();if(o.regDate)o.regDate=o.regDate.slice(0,10).replace(/-/g,"/");return o;}
+/* The same labels when the copy came through as one long line. */
+function parseFlatGst(t){
   const labels=["Legal Name of Business","Trade Name","Effective Date of registration","Constitution of Business","GSTIN / UIN Status","GSTIN/UIN Status","Taxpayer Type","Administrative Office","Other Office","Principal Place of Business","Whether Aadhaar Authenticated","Whether e-KYC Verified","Nature Of Core Business Activity","Nature of Business Activities","Dealing In Goods and Services","Date of Cancellation","State Jurisdiction","Centre Jurisdiction"];
-  const esc=x=>x.replace(/[.*+?^${}()|[\]\\\/]/g,"\\$&");
-  const re=new RegExp("("+labels.map(esc).join("|")+")\\s*:?","gi");const parts=[];let m;const idx=[];
+  const re=new RegExp("("+labels.map(x=>x.replace(/[.*+?^${}()|[\]\\\/]/g,"\\$&")).join("|")+")\\s*:?","gi");let m;const idx=[];
   while((m=re.exec(t)))idx.push({l:m[1].toLowerCase(),s:m.index,e:re.lastIndex});
   const get=l=>{const i=idx.findIndex(x=>x.l===l.toLowerCase());if(i<0)return"";return t.slice(idx[i].e,i+1<idx.length?idx[i+1].s:undefined).replace(/\s+/g," ").trim();};
-  const addr=get("Principal Place of Business").replace(/^Address\s*:?\s*/i,"");const pin=(addr.match(/\b(\d{6})\b/)||[])[1]||"";
-  let city="";const st=Object.values(STATES).find(n=>addr.toLowerCase().includes(n.toLowerCase()));if(st){const before=addr.slice(0,addr.toLowerCase().lastIndexOf(st.toLowerCase())).split(",").map(x=>x.trim()).filter(Boolean);city=before[before.length-1]||"";}
-  const sc=st?Object.keys(STATES).find(k=>STATES[k]===st):"";
-  return{name:get("Legal Name of Business"),tradeName:get("Trade Name"),regDate:get("Effective Date of registration"),constitution:get("Constitution of Business"),gstStatus:get("GSTIN / UIN Status")||get("GSTIN/UIN Status"),taxpayerType:get("Taxpayer Type"),address:addr,pincode:pin,city,state:sc};
-}
+  return{name:get("Legal Name of Business"),tradeName:get("Trade Name"),regDate:get("Effective Date of registration"),constitution:get("Constitution of Business"),gstStatus:get("GSTIN / UIN Status")||get("GSTIN/UIN Status"),taxpayerType:get("Taxpayer Type"),address:get("Principal Place of Business").replace(/^Address\s*:?\s*/i,"")};}
+/* Pasted text to form fields. g is the GSTIN in the form; the state always comes from it. */
+function parsePortalText(t,g){const o=parseGstText(t);if(!o.name)return{};const sc=(g||o.gstin||"").slice(0,2),st=STATES[sc]||"";
+  const parts=(o.address||"").split(",").map(x=>x.trim()).filter(Boolean);const last=()=>parts[parts.length-1]||"";
+  if(/^\d{6}$/.test(last()))o.pincode=o.pincode||last();if(/^\d{6}$/.test(last()))parts.pop();
+  const known=Object.values(STATES).some(n=>n.toLowerCase()===last().toLowerCase());if(known)parts.pop();
+  const city=last();const address=parts.length?parts.concat(st||[],o.pincode||[]).join(", "):"";
+  return{name:o.name,tradeName:o.tradeName||"",regDate:o.regDate||"",constitution:o.constitution||"",gstStatus:o.gstStatus||"",taxpayerType:o.taxpayerType||"",address,pincode:o.pincode||"",city,state:st?sc:"",gstin:o.gstin||""};}
 function words(n){n=Math.round(n);if(n===0)return"Zero";const a=["","One","Two","Three","Four","Five","Six","Seven","Eight","Nine","Ten","Eleven","Twelve","Thirteen","Fourteen","Fifteen","Sixteen","Seventeen","Eighteen","Nineteen"],b=["","","Twenty","Thirty","Forty","Fifty","Sixty","Seventy","Eighty","Ninety"];
 const two=x=>x<20?a[x]:b[Math.floor(x/10)]+(x%10?" "+a[x%10]:"");const three=x=>(x>=100?a[Math.floor(x/100)]+" Hundred"+(x%100?" ":""):"")+(x%100?two(x%100):"");
 let out=[];const cr=Math.floor(n/1e7);n%=1e7;const l=Math.floor(n/1e5);n%=1e5;const th=Math.floor(n/1e3);n%=1e3;
@@ -1451,7 +1474,7 @@ ${[["inv","Tax invoice"],["quote","Quotation"],["proforma","Proforma invoice"],[
 ${viewSettingsMore()}
 <div class="card"><h2 style="margin-bottom:8px">Filing partners</h2>
 <div class="sumrow"><span>GST Suvidha Provider (GSTR-1, 1A, IMS, 2B, 3B, e-invoice, e-way bill)</span><span class="chip c-warn">Not connected</span></div>
-<div class="sumrow"><span>Fill customer and vendor details from the GSTIN (through Appyflow)</span><span class="row" style="gap:8px">${gstLive()?`<span class="chip ${gstKey()?"c-ok":"c-warn"}">${gstKey()?"On":"Not set up"}</span><button class="btn sm" onclick="App.gstKeyDlg()">${gstKey()?"Change":"Set up"}</button>`:'<span class="chip c-mute">Only on the website</span>'}</span></div>
+<div class="sumrow"><span>Customer and vendor details from the GSTIN</span>${gstUrl()?'<span class="chip c-ok">On</span>':window.AMS_CLOUD?'<span class="chip c-warn">Not connected</span>':'<span class="chip c-mute">Only on the website</span>'}</div>
 <div class="sumrow"><span>e-Return Intermediary (ITR e-file and e-verify)</span><span class="chip c-warn">Not connected</span></div>
 <p class="sub">The other two connect once IGRI signs agreements with a GSP and an ERI partner. Until then every return can be downloaded as a portal-ready file.</p></div>
 ${viewBackup()}
@@ -1819,7 +1842,7 @@ const SEC_ACTIONS={
   revoke(id){const s=sec();const g=s.grants.find(x=>x.id===id);if(!g)return;g.until=Date.now()-1;logAct("Ended access early",s.users.find(u=>u.id===g.to)?.name);save();render();},
 };
 /* Which actions each login may run. Anything not listed follows the screen it sits on. */
-const ACTION_RULE={owner:["closeYear","booksFromDlg","backupNow","backupFolder","backupOff","filesZip","filesUnzip","impFiles","impSet","impMap","impPlan","impBack","impGo","impUndo","depMethod","saveNumbering","mergeParty","mergeItem","mergePartyDlg","mergeItemDlg","saveGstReg","sealSetup","sealOff","setLock","clearLock","addCompany","delCompany","deleteCurrent","purgeBiz","purgeBizGo","restoreBiz","exportAll","exportOne","restore","doImport","listedDemo","setupBlank","saveBrand","setTpl","uploadImg","removeImg","bankDlg","bankOnDocs","branchDlg","delBranch","constChanged","applyListed","fetchListed","saveBiz","gstSendOtp","gstVerify","gstDisconnect","gstKeyDlg","gstKeySave","gstKeyOff","previewTpl"],
+const ACTION_RULE={owner:["closeYear","booksFromDlg","backupNow","backupFolder","backupOff","filesZip","filesUnzip","impFiles","impSet","impMap","impPlan","impBack","impGo","impUndo","depMethod","saveNumbering","mergeParty","mergeItem","mergePartyDlg","mergeItemDlg","saveGstReg","sealSetup","sealOff","setLock","clearLock","addCompany","delCompany","deleteCurrent","purgeBiz","purgeBizGo","restoreBiz","exportAll","exportOne","restore","doImport","listedDemo","setupBlank","saveBrand","setTpl","uploadImg","removeImg","bankDlg","bankOnDocs","branchDlg","delBranch","constChanged","applyListed","fetchListed","saveBiz","gstSendOtp","gstVerify","gstDisconnect","previewTpl"],
   head:["repeatDlg","repeatStop","conDlg","conSave","conDone","stageLink","retDlg","fxRateSet","fxPost","twobFile","twobSame","twobSkip","twobAdd","claimOk","claimNo","claimUndo","claimPayDlg","openYear","historyDlg","advDlg","advKindDlg","advUseDlg","advUndo","advBackDlg","payMany","payFile","preDlg","prePost","preStop","planDlg","planDel","fcEveryday","watchDlg","watchSave","challanDlg","empDlg","saveEmp","postPayrun","paySalaries","payDueDlg","priceLevelDlg","readBill","billFromAI","savePaySet","tcsTypesDlg","assetDlg","saveAsset","postDep","disposeDlg","itOpenDlg","setBudget","brsBal","chqOffsetDlg","chqBounce","expCatDlg","saveRemind","markFiledP","einvOne","einvBulk","irnDlg","saveIrn","cancelIrn","irnImport","irnFile","irnApply","ewbSave","ewbNo","ewbBulk","recurDlg","toggleRecur","refundDlg","tdsDlg","coaDlg","journalDlg","saveJournal","reverseJournal","personDlg","delPerson","adviserDlg","delAdviser","fileOnline","markFiled","addAccount","advanceDlg","userDlg","resetPw","toggleUser","toggleEntry","grant","revoke","redrawGrant"],
   edit:["delExpense","ignore","chqClear","printChq","payInp","payslip","setTcs","payTdsCalc"]};
 /* saved entries are not listed here: the audit trail records those by itself, with their values */
@@ -3811,25 +3834,17 @@ ${(d.files||[]).length||type==="bill"?`<div class="noprint" style="margin:10px 0
     box.innerHTML='<div class="note">Looking up the GST register…</div>';
     const r=await gstinLookup(g);
     if(document.getElementById("p-gstin")!==inp)return;if(inp.value.toUpperCase().trim()!==g){if(!validGstin(inp.value.toUpperCase().trim()))box.innerHTML="";return;}
-    if(r.ok){App.fillParty(r.data);box.innerHTML=`<div class="note ok">Filled from ${h(r.source)}${r.data.gstStatus&&!/^active$/i.test(r.data.gstStatus)?` · <b style="color:var(--bad)">GSTIN status: ${h(r.data.gstStatus)}</b>`:""}. Check the details, correct anything you need to, and save.</div>`;return;}
+    if(r.ok){App.fillParty(r.data);box.innerHTML=`<div class="note ok">Filled from ${h(r.source)}${r.data.gstStatus&&!/^active$/i.test(r.data.gstStatus)?` · <b style="color:var(--bad)">GSTIN status: ${h(r.data.gstStatus)}</b>`:""}. Check the details, correct anything you need to, and save.${r.left!==undefined?` <b>Only ${+r.left} lookups are left.</b> Buy more for IGRI soon.`:""}</div>`;return;}
     box.innerHTML=`<div class="note warn" style="display:flex;flex-direction:column;gap:8px"><div>${gstinWhy(r)} State and PAN are already taken from the GSTIN itself.</div>
-<div>You can type the details below, or copy them from the GST portal: <a href="https://services.gst.gov.in/services/searchtp" target="_blank" rel="noopener">open Search Taxpayer</a>, search <b>${h(g)}</b>, select all the result text, copy it and paste it here:</div>
-<textarea id="p-paste" class="inp" aria-label="Text copied from the GST portal" style="height:90px;padding:8px" placeholder="Paste the portal result here"></textarea><div><button class="btn sm pri" onclick="App.parsePortal()">Fill from pasted text</button></div></div>`;},
-  gstKeyDlg(){const k=gstKey();modal(`<h2>Fill details from the GSTIN</h2>
-<p class="sub">Type a customer's or vendor's GSTIN and AMS fills in the name, address, status and the rest. The details come through Appyflow, a separate company. You get a key from them; the first 50 lookups are free, then about 50 paise each plus GST, paid to Appyflow (prices seen in December 2026; Appyflow does not give refunds).</p>
-<ol style="margin:0 0 12px;padding-left:20px;line-height:1.7"><li><a href="https://appyflow.in/verify-gst/getKey" target="_blank" rel="noopener">Get a key from Appyflow ↗</a></li><li>Paste it here and save.</li></ol>
-<div class="f"><div style="grid-column:1/-1"><label for="gk-key">${k?`New key (the saved one ends in ${h(k.slice(-4))})`:"Appyflow key"}</label><input id="gk-key" type="password" autocomplete="off" spellcheck="false"></div></div>
-<div id="gk-msg" role="status"></div>
-<p class="sub">AMS sends Appyflow only the GSTIN you look up, never your books. The key works for all your businesses in this AMS and is left out of exports and backup files.${db.biz&&validGstin(db.biz.gstin||"")?" Saving tests the key on your own GSTIN, which uses one lookup.":""}</p>
-<div class="row"><button class="btn pri" onclick="App.gstKeySave()">Save and test</button>${k?`<button class="btn" onclick="App.gstKeyOff()">Turn off</button>`:""}<button class="btn" onclick="modal('')">Cancel</button></div>`);},
-  async gstKeySave(){const el=document.getElementById("gk-key"),box=document.getElementById("gk-msg"),k=el.value.trim();if(!k)return toast("Paste the key first");
-    const g=(db.biz&&db.biz.gstin||"").toUpperCase();
-    if(validGstin(g)&&!GST_LOOKUP.demo[g]&&!db.demoGstins){box.innerHTML='<div class="note">Testing the key…</div>';const r=await gstinAsk(g,k);if(document.getElementById("gk-key")!==el)return;
-      if(!r.ok){box.innerHTML=`<div class="note warn">${gstinWhy(r)} The key was not saved.</div>`;return;}
-      GST_LOOKUP.seen[g]=r;lsSet(GST_KEY,k);modal("");toast("Working. It found "+r.data.name);render();return;}
-    lsSet(GST_KEY,k);modal("");toast("Key saved. Try it by adding a customer.");render();},
-  gstKeyOff(){lsDel(GST_KEY);GST_LOOKUP.seen={};modal("");toast("Automatic filling is off");render();},
-  parsePortal(){const t=document.getElementById("p-paste").value;const d=parsePortalText(t);if(!d.name)return toast("Could not find 'Legal Name of Business' in that text");App.fillParty(d);document.getElementById("p-fetch").innerHTML=`<div class="note ok">Filled from the GST portal text${d.gstStatus&&!/active/i.test(d.gstStatus)?` · <b style="color:var(--bad)">GSTIN status: ${h(d.gstStatus)}</b>`:""}. Check the details and save.</div>`;},
+<div><b>Or copy it from a search page</b><ol style="margin:4px 0 0;padding-left:20px;line-height:1.6"><li>Open a search page. AMS copies <b>${h(g)}</b> for you, so paste it there and search. The GST portal asks for a captcha; the other two do not.</li><li>On the result, press Ctrl+A and then Ctrl+C (on a Mac, Cmd). On a phone, select all and copy.</li><li>Come back and paste it in the box. The details fill in by themselves.</li></ol></div>
+<div class="row">${GST_PAGES.map((x,i)=>`<a class="btn sm ${i?"":"pri"}" href="${x[1]}" target="_blank" rel="noopener noreferrer" onclick="App.copyGstin('${h(g)}')">${h(x[0])} ↗</a>`).join("")}</div>
+<textarea id="p-paste" class="inp" aria-label="Text copied from the search page" style="height:90px;padding:8px" placeholder="Paste the copied page here" oninput="clearTimeout(window.__pasteT);window.__pasteT=setTimeout(()=>App.parsePortal(true),60)"></textarea><div id="p-pmsg" role="status"></div><div><button class="btn sm" onclick="App.parsePortal()">Fill from pasted text</button></div><div class="sub">Or type the details below yourself.</div></div>`;},
+  copyGstin(g){const no=()=>toast("Could not copy. Select the GSTIN and copy it.");try{navigator.clipboard.writeText(g).then(()=>toast("GSTIN copied"),no);}catch(e){no();}},
+  parsePortal(auto){if(!document.getElementById("p-paste"))return;const g=document.getElementById("p-gstin").value.toUpperCase().trim(),msg=document.getElementById("p-pmsg"),d=parsePortalText(document.getElementById("p-paste").value,g);
+    if(!d.name){msg.textContent=auto?"":"AMS could not find the business name in that text. Copy the whole result page and paste it again.";return;}
+    if(d.gstin&&d.gstin!==g){msg.innerHTML=`<b style="color:var(--bad)">That text is for ${h(d.gstin)}, not ${h(g)}.</b> Nothing was filled.`;return;}
+    App.fillParty(d);const miss=[["address","address"],["pincode","PIN code"],["gstStatus","GST status"]].filter(x=>!d[x[0]]).map(x=>x[1]);
+    document.getElementById("p-fetch").innerHTML=`<div class="note ok">Filled from the text you pasted${d.gstStatus&&!/^active/i.test(d.gstStatus)?` · <b style="color:var(--bad)">GSTIN status: ${h(d.gstStatus)}</b>`:""}. Check the details, correct anything you need to, and save.${d.gstin?"":" The text did not show its GSTIN, so make sure the name is the right one."}${miss.length?` <b>Not in the text: ${miss.join(", ")}.</b>`:""}</div>`;},
   fillParty(d){const inp=document.getElementById("p-gstin"),was=inp.__filled||{},now=inp.__filled={};
     const set=(id,v)=>{const el=document.getElementById(id);if(v!=null&&v!==""){el.value=v;now[id]=el.value;}else if(was[id]&&el.value===was[id])el.value="";};set("p-name",d.name);set("p-trade",d.tradeName);set("p-addr",d.address);set("p-city",d.city);set("p-pin",d.pincode);set("p-const",d.constitution);set("p-status",d.gstStatus);set("p-ttype",d.taxpayerType);set("p-reg",d.regDate);set("p-web",d.website);if(d.state&&STATES[d.state])document.getElementById("p-state").value=d.state;},
   saveParty(id){const g=document.getElementById("p-gstin").value.trim().toUpperCase();if(g&&!validGstin(g))return toast("That GSTIN fails the format or check-digit test");const name=document.getElementById("p-name").value.trim();if(!name)return toast("Enter a name");
