@@ -9,6 +9,7 @@ const CFG=window.AMS_CONFIG||{};
 const SCOPES="openid email profile https://www.googleapis.com/auth/drive.appdata https://www.googleapis.com/auth/drive.file";
 const API="https://www.googleapis.com/drive/v3",UP="https://www.googleapis.com/upload/drive/v3";
 const LAST="igri-ams-last-user";
+const PRIVATE_KEY="igri-ams-gstkey"; // the GSTIN lookup key: synced in the hidden folder, never written to the visible backups
 let token=null,tokenExp=0,tokenClient=null,user=null,idb=null;
 const mem={},meta={};          // key -> text ; key -> {id,version,dirty,remoteSeen}
 let status={state:"local",at:0,msg:""};const timers={};let flushing=Promise.resolve();
@@ -46,7 +47,7 @@ async function upload(k,text){const m=meta[k]||(meta[k]={});
   m.dirty=false;await idbPut("meta",k,m);}
 /* Another device changed this business since we last synced: keep theirs in the app, save ours as a copy. */
 async function conflict(k,ours){const m=meta[k];const theirs=await download(m.id);
-  await backupFile(`conflict-${k.replace(/[^A-Za-z0-9]/g,"-")}-${new Date().toISOString().replace(/[:.]/g,"-")}.json`,ours);
+  if(k!==PRIVATE_KEY&&ours!==undefined)await backupFile(`conflict-${k.replace(/[^A-Za-z0-9]/g,"-")}-${new Date().toISOString().replace(/[:.]/g,"-")}.json`,ours);
   const cur=await (await api(`${API}/files/${m.id}?fields=version`)).json();m.version=cur.version;m.dirty=false;
   mem[k]=theirs;await idbPut("kv",k,theirs);await idbPut("meta",k,m);
   window.AMS_NOTICE&&window.AMS_NOTICE("These books were changed on another device. AMS now shows that version; your changes from this device were saved in the IGRI AMS backups folder in your Google Drive.");
@@ -68,7 +69,7 @@ function bkSave(o){try{localStorage.setItem(BK(),JSON.stringify({...bkRead(),...
 let bkTimer=null;
 async function dailyBackup(force){const p=n=>String(n).padStart(2,"0"),n=new Date(),d=`${n.getFullYear()}-${p(n.getMonth()+1)}-${p(n.getDate())}`;const was=bkRead();
   if(!force&&was.day===d&&!was.err&&Date.now()-new Date(was.at)<20*60000){clearTimeout(bkTimer);bkTimer=setTimeout(()=>dailyBackup(true).catch(()=>{}),20*60000);return true;}
-  clearTimeout(bkTimer);try{const all={};Object.keys(mem).forEach(x=>{try{all[x]=JSON.parse(mem[x]);}catch(e){}});const text=JSON.stringify({app:"IGRI AMS",user:user.email,date:d,data:all});const size=new Blob([text]).size;let id=was.day===d?was.id:null,j=null;
+  clearTimeout(bkTimer);try{const all={};Object.keys(mem).filter(x=>x!==PRIVATE_KEY).forEach(x=>{try{all[x]=JSON.parse(mem[x]);}catch(e){}});const text=JSON.stringify({app:"IGRI AMS",user:user.email,date:d,data:all});const size=new Blob([text]).size;let id=was.day===d?was.id:null,j=null;
     if(id){const r=await api(`${UP}/files/${id}?uploadType=media&fields=id,size,trashed`,{method:"PATCH",headers:{"Content-Type":"application/json"},body:text}).catch(()=>null);j=r&&await r.json();if(!j||j.trashed)id=null;}
     if(!id)j=await backupFile(`IGRI-AMS-backup-${d}.json`,text);
     if(+j.size!==size)throw new Error("the file in Drive is not complete");
