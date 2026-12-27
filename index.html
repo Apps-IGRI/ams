@@ -180,7 +180,10 @@ input[type=checkbox],input[type=radio]{accent-color:var(--pri)}
 
 :root[data-mode=dark] .tabs .tab.on{background:#33465c;color:#fff}
 .f>*{min-width:0}
-:root[data-mode=dark] .lane .tile.hot{background:#ffd95a;color:#191713;box-shadow:inset 4px 0 0 #b98500}:root[data-mode=dark] .lane .tile.hot :is(b,span){color:#191713}:root[data-mode=dark] .lane .tile.hot i{background:#191713;color:#ffd95a}
+/* Home keeps the light theme's section colours in dark: only the page around the boxes is dark. */
+:root[data-mode=dark] :is(.lane,.lanepick .tab,.sw){--sec:var(--d);--sec-bg:var(--l)}
+:root[data-mode=dark] .lane{background:color-mix(in srgb,var(--m) 10%,var(--card))}
+:root[data-mode=dark] .lane .tile{--ink:#17202c;--new-soft:#ffe27a;--new:#ffc71f;color:var(--o)}:root[data-mode=dark] .lane .tile:not(.big,.key){color:#17202c}
 .hues{display:flex;align-items:center;gap:8px 16px;padding:9px 0;border-top:1px solid var(--line)}.hues .row{gap:6px;margin:0;flex:1}.huename{flex:0 0 200px;padding:9px 12px;border-radius:9px;background:var(--m);color:var(--o);font-weight:650}
 .sw{width:36px;height:36px;border-radius:50%;border:1px solid var(--m);background:linear-gradient(135deg,var(--sec-bg) 34%,var(--m) 34%);cursor:pointer;padding:0}.sw[aria-checked=true]{outline:3px solid var(--ink);outline-offset:2px}.sw:focus-visible{outline:3px solid var(--pri);outline-offset:2px}
 @media(max-width:720px){.hues{flex-direction:column;align-items:stretch}.huename{flex:none}.hues .row{display:grid;grid-template-columns:repeat(6,1fr);justify-items:center;gap:10px 4px}.sw{width:40px;height:40px}}
@@ -682,15 +685,15 @@ const ROUTE_SEC={sales:"sales",invoice:"sales",quote:"sales",proforma:"sales",pu
 const ROUTE_NAV={invoice:"sales",quote:"sales",proforma:"sales",cn:"sales",sdn:"sales",so:"sales",dc:"sales",bill:"purchases",pdn:"purchases",po:"purchases",statement:"parties",check:"parties",migrate:"settings"};
 let prefs={mode:"light",theme:"office",sections:true,v:2};try{const p=JSON.parse(localStorage.getItem("igri-ams-prefs")||"{}");/* choices made before the Office look start afresh, light */if(p.v===2)Object.assign(prefs,p);}catch(e){}
 const darkMQ=window.matchMedia?matchMedia("(prefers-color-scheme: dark)"):null;
-/* Section colours: name, bright colour, text on it, light box, deep box, and a calmer bright colour for the dark theme where the usual one would glare. Nothing yellow, which is kept for what needs you now. */
-const HUES={green:["Green","#15803d","#fff","#d1f8dd","#14532d"],lime:["Light green","#84cc16","#14202e","#e2f8b8","#2f5510","#4b8010"],teal:["Teal","#0a8176","#fff","#c8f6ee","#134e4a"],cyan:["Cyan","#12c4e8","#14202e","#c6f4fd","#0a4964","#067daa"],sky:["Sky blue","#0277b6","#fff","#d2ecfe","#143f70","#1f6cbf"],blue:["Blue","#1d4ed8","#fff","#d7e6ff","#1e3a8a"],indigo:["Indigo","#4338ca","#fff","#dfe1ff","#312e81"],purple:["Purple","#6d28d9","#fff","#e8dcff","#4c1d95"],magenta:["Magenta","#c417a6","#fff","#ffd5f6","#5f124f","#a0158a"],pink:["Pink","#d61f69","#fff","#fdd9e9","#6d1539","#b3185a"],red:["Red","#dc2626","#fff","#ffdada","#6a1616","#b01e1e"],orange:["Orange","#f97316","#14202e","#ffe2c8","#6f2a0d","#c2470c"]};
+/* Section colours: name, bright colour, text on it, light box, deep box. Home uses the same colours in light and dark. Nothing yellow, which is kept for what needs you now. */
+const HUES={green:["Green","#15803d","#fff","#d1f8dd","#14532d"],lime:["Light green","#84cc16","#14202e","#e2f8b8","#2f5510"],teal:["Teal","#0a8176","#fff","#c8f6ee","#134e4a"],cyan:["Cyan","#12c4e8","#14202e","#c6f4fd","#0a4964"],sky:["Sky blue","#0277b6","#fff","#d2ecfe","#143f70"],blue:["Blue","#1d4ed8","#fff","#d7e6ff","#1e3a8a"],indigo:["Indigo","#4338ca","#fff","#dfe1ff","#312e81"],purple:["Purple","#6d28d9","#fff","#e8dcff","#4c1d95"],magenta:["Magenta","#c417a6","#fff","#ffd5f6","#5f124f"],pink:["Pink","#d61f69","#fff","#fdd9e9","#6d1539"],red:["Red","#c81e1e","#fff","#ffdada","#7a1717"],orange:["Orange","#f97316","#14202e","#ffe2c8","#6f2a0d"]};
 const HUE_SECS=[["sales","Sales","green"],["purch","Purchases","red"],["stock","Stock","purple"],["bank","Bank and cash","cyan"],["acc","Accounts and reports","magenta"],["tax","GST and income tax","blue"]];
 /* kept under "cols": choices from the first palette ("hues") are dropped with it */
 const hueOf=k=>HUES[prefs.cols?.[k]]?prefs.cols[k]:HUE_SECS.find(x=>x[0]===k)[2];
 /* Bank and Accounts got new colours on 27 Dec 2026: a saved set that still had the old ones moves over, once. */
 if(prefs.cols&&!prefs.colsV){[["bank","teal","cyan"],["acc","lime","magenta"]].forEach(([k,was,now])=>{if(prefs.cols[k]===was&&!Object.values(prefs.cols).includes(now))prefs.cols[k]=now;});}
 prefs.colsV=1;
-const hueVars=u=>{const [,m,o,l,d,calm]=HUES[u];const dark=calm&&document.documentElement.dataset.mode==="dark";return{m:dark?calm:m,o:dark?"#fff":o,l,d};};
+const hueVars=u=>{const [,m,o,l,d]=HUES[u];return{m,o,l,d};};
 function applyLook(){const d=document.documentElement;d.dataset.theme=prefs.theme;d.dataset.mode=prefs.mode==="auto"?(darkMQ&&darkMQ.matches?"dark":"light"):prefs.mode;HUE_SECS.forEach(([k])=>Object.entries(hueVars(hueOf(k))).forEach(([x,v])=>d.style.setProperty(`--${x}-${k}`,v)));}
 function setPref(k,v){prefs[k]=v;try{localStorage.setItem("igri-ams-prefs",JSON.stringify(prefs));}catch(e){}applyLook();render();}
 applyLook();if(darkMQ&&darkMQ.addEventListener)darkMQ.addEventListener("change",()=>{if(prefs.mode==="auto"){applyLook();}});
