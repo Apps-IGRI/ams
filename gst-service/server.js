@@ -61,6 +61,8 @@ const PROVIDERS={
       parts:[a.floor,a.building_number,a.building_name,a.street,a.landmark,a.locality,a.city,a.district].map(S).filter(Boolean),address:S(d.address)}};},
   async appyflow(g){const {j}=await getJson(CFG.api||"https://appyflow.in/api/verifyGST",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({gstNo:g,key_secret:CFG.key})});
     const t=j&&j.taxpayerInfo;if(!j||j.error||!t||!t.lgnm){const m=S(j&&j.message);throw /key/i.test(m)?new Say(503,"key"):/credit|balance|recharge|quota/i.test(m)?new Say(503,"credits"):/not found|no record|invalid gst/i.test(m)?new Say(404,"notfound"):new Say(503,"down");}
+    /* on free credits Appyflow answers every GSTIN with its own company, as a sample */
+    if(S(t.gstin).toUpperCase()!==g)throw new Say(503,/credit/i.test(S(j.message))?"credits":"down");
     const a=(t.pradr&&t.pradr.addr)||{};return{data:{gstin:S(t.gstin).toUpperCase(),name:S(t.lgnm),tradeName:S(t.tradeNam),regDate:S(t.rgdt),constitution:S(t.ctb),gstStatus:S(t.sts),taxpayerType:S(t.dty),pincode:S(a.pncd),city:S(a.city||a.dst||a.loc),parts:[a.flno,a.bno,a.bnm,a.st,a.landMark,a.loc,a.city,a.dst].map(S).filter(Boolean),address:""}};}};
 const B36="0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 function valid(g){if(!/^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/.test(g))return false;let s=0;for(let i=0;i<14;i++){const p=B36.indexOf(g[i])*(i%2?2:1);s+=Math.floor(p/36)+p%36;}return g[14]===B36[(36-s%36)%36];}
