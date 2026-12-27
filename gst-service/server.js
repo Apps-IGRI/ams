@@ -6,14 +6,14 @@
    It does not write down GSTINs, names, addresses, email addresses or anything from the books.
 
    Settings (environment variables): PROVIDER_KEY is the only one that must be set.
-     PROVIDER      gstinapi (default) or appyflow
+     PROVIDER      appyflow (default) or gstinapi
      USER_DAY      lookups one person may make in a day (default 40)
      ALL_DAY       lookups everybody together may make in a day (default 200)
      ALL_MONTH     and in a month (default 1500) */
 "use strict";
 const http=require("http"),fs=require("fs"),os=require("os"),path=require("path"),crypto=require("crypto");
 const E=process.env,num=(k,d)=>{const n=parseInt(E[k],10);return n>=0?n:d;};
-const CFG={key:(E.PROVIDER_KEY||"").trim(),provider:E.PROVIDER||"gstinapi",site:E.SITE||"https://ams.igri.in",client:E.GOOGLE_CLIENT_ID||"549140653538-6scru3l6612edjdlkkvl66egrkt9hala.apps.googleusercontent.com",
+const CFG={key:(E.PROVIDER_KEY||"").trim(),provider:E.PROVIDER||"appyflow",site:E.SITE||"https://ams.igri.in",client:E.GOOGLE_CLIENT_ID||"549140653538-6scru3l6612edjdlkkvl66egrkt9hala.apps.googleusercontent.com",
   admin:(E.ADMIN_EMAIL||"nirzar@igri.in").toLowerCase(),userDay:num("USER_DAY",40),allDay:num("ALL_DAY",200),allMonth:num("ALL_MONTH",1500),file:E.USAGE_FILE||path.join(os.homedir(),".igri-gst-lookup","usage.json"),
   google:E.TEST_GOOGLE||"https://oauth2.googleapis.com/tokeninfo",api:E.TEST_API||""};
 const SESSION_DAYS=30,KEEP_MS=24*3600e3,LOW=100;

@@ -1,6 +1,6 @@
 {
   "name": "igri-gst-lookup",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "private": true,
   "description": "Lets signed-in IGRI AMS users fill in company details from a GSTIN",
   "main": "server.js",
