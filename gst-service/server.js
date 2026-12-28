@@ -5,6 +5,8 @@
    What it keeps on disk: how many lookups were made today and this month, per person under a scrambled name.
    It does not write down GSTINs, names, addresses, email addresses or anything from the books.
 
+   Filing GST returns is in filing.js, and stays off until its own keys are set there.
+
    Settings (environment variables): PROVIDER_KEY is the only one that must be set.
      PROVIDER      appyflow (default) or gstinapi
      USER_DAY      lookups one person may make in a day (default 40)
@@ -43,7 +45,7 @@ async function whoIs(req){const m=(req.headers.authorization||"").match(/^Bearer
 const ist=()=>new Date(Date.now()+5.5*3600e3).toISOString().slice(0,10);
 let use=null;
 function usage(){const d=ist();if(!use){try{use=JSON.parse(fs.readFileSync(CFG.file,"utf8"));}catch(e){use={};}}
-  if(use.day!==d){use={day:d,month:d.slice(0,7),inMonth:use.month===d.slice(0,7)?use.inMonth||0:0,inDay:0,by:{}};}return use;}
+  if(use.day!==d){use={day:d,month:d.slice(0,7),inMonth:use.month===d.slice(0,7)?use.inMonth||0:0,calls:use.month===d.slice(0,7)?use.calls||0:0,inDay:0,by:{}};}return use;}
 function saveUsage(){try{fs.mkdirSync(path.dirname(CFG.file),{recursive:true});fs.writeFileSync(CFG.file+".new",JSON.stringify(use));fs.renameSync(CFG.file+".new",CFG.file);}catch(e){console.error("Could not save the usage count:",e.code||e.message);}}
 /* Counted before asking, and given back if the provider did not charge, so many requests at once cannot pass the limit. */
 function take(email){const u=usage(),k=sign("user:"+email).slice(0,16);
@@ -74,15 +76,18 @@ async function lookup(g,email){if(!valid(g))throw new Say(400,"invalid");if(!CFG
   return email===CFG.admin&&typeof r.left==="number"&&r.left<LOW?{...out,left:r.left}:out;}
 
 /* ---------- web ---------- */
-const readBody=req=>new Promise((ok,no)=>{let b="";req.on("data",c=>{b+=c;if(b.length>8192){no(new Say(413,"invalid"));req.destroy();}});req.on("end",()=>{try{ok(JSON.parse(b));}catch(e){no(new Say(400,"invalid"));}});req.on("error",no);});
+const filing=require("./filing.js")({Say,valid,usage,saveUsage,env:E});
+const FILE_BODY=6*1024*1024; // a month of invoices
+const readBody=(req,max=8192)=>new Promise((ok,no)=>{let b="";req.setEncoding("utf8");req.on("data",c=>{b+=c;if(b.length>max){no(new Say(413,"invalid"));req.destroy();}});req.on("end",()=>{try{ok(JSON.parse(b));}catch(e){no(new Say(400,"invalid"));}});req.on("error",no);});
 let tries=[];const busy=()=>{const t=Date.now();tries=tries.filter(x=>t-x<60e3);if(tries.length>=60)throw new Say(429,"busy");tries.push(t);};
 const server=http.createServer(async(req,res)=>{const u=new URL(req.url,"http://x");
   const H={"Content-Type":"application/json; charset=utf-8","Cache-Control":"no-store","X-Content-Type-Options":"nosniff",Vary:"Origin"};if(req.headers.origin===CFG.site){H["Access-Control-Allow-Origin"]=CFG.site;H["Access-Control-Allow-Headers"]="Authorization, Content-Type";H["Access-Control-Allow-Methods"]="GET, POST";H["Access-Control-Max-Age"]="86400";}
   const send=(s,o)=>{res.writeHead(s,H);res.end(o===undefined?"":JSON.stringify(o));};
   try{if(req.method==="OPTIONS")return send(204);
-    if(req.method==="GET"&&u.pathname==="/")return send(200,{service:"IGRI GST lookup",ready:!!CFG.key,provider:CFG.provider});
+    if(req.method==="GET"&&u.pathname==="/")return send(200,{service:"IGRI GST lookup",ready:!!CFG.key,provider:CFG.provider,filing:filing.mode()});
     if(req.method==="POST"&&u.pathname==="/session"){busy();const b=await readBody(req);return send(200,await startSession(b&&b.token));}
     const m=u.pathname.match(/^\/gst\/([0-9A-Za-z]{15})$/);if(req.method==="GET"&&m)return send(200,await lookup(m[1].toUpperCase(),await whoIs(req)));
+    if(req.method==="POST"&&(u.pathname==="/file/connect"||u.pathname==="/file/step")){if(filing.mode()==="off")throw new Say(503,"off");const email=await whoIs(req);const b=await readBody(req,u.pathname==="/file/step"?FILE_BODY:8192);if(!b||typeof b!=="object")throw new Say(400,"invalid");return send(200,u.pathname==="/file/connect"?await filing.connect(b,email):await filing.step(b,email));}
     return send(404,{error:"nopage"});
-  }catch(e){if(!(e instanceof Say))console.error(e.message);if(e.code==="credits"||e.code==="key")console.error("Lookup provider says:",e.code);if(!res.headersSent)send(e instanceof Say?e.status:500,{error:e instanceof Say?e.code:"down"});}});
+  }catch(e){if(!(e instanceof Say))console.error(e.message);if(e.code==="credits"||e.code==="key")console.error("Lookup provider says:",e.code);if(!res.headersSent)send(e instanceof Say?e.status:500,{error:e instanceof Say?e.code:"down",...(e.cd!==undefined?{cd:e.cd,say:e.say}:{}),...(e.more||{})});}});
 server.listen(E.PORT||3000,()=>console.log("IGRI GST lookup is running"));
