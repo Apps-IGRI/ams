@@ -9,7 +9,7 @@ const CFG=window.AMS_CONFIG||{};
 const SCOPES="openid email profile https://www.googleapis.com/auth/drive.appdata https://www.googleapis.com/auth/drive.file";
 const API="https://www.googleapis.com/drive/v3",UP="https://www.googleapis.com/upload/drive/v3";
 const LAST="igri-ams-last-user";
-const PRIVATE_KEY="igri-ams-gstkey"; // the GSTIN lookup key: synced in the hidden folder, never written to the visible backups
+const PRIVATE_KEY="igri-ams-gstkey"; // an older version could keep a lookup key here; it is never written to the visible backups
 let token=null,tokenExp=0,tokenClient=null,user=null,idb=null;
 const mem={},meta={};          // key -> text ; key -> {id,version,dirty,remoteSeen}
 let status={state:"local",at:0,msg:""};const timers={};let flushing=Promise.resolve();
@@ -26,6 +26,12 @@ function getToken(prompt){return new Promise((res,rej)=>{
   tokenClient.callback=r=>{if(r.error)return rej(new Error(r.error));token=r.access_token;tokenExp=Date.now()+(+r.expires_in||3600)*1000-60000;res(token);};
   tokenClient.error_callback=e=>rej(new Error(e?.type||"popup"));
   tokenClient.requestAccessToken({prompt:prompt??"",login_hint:user?.email||localStorage.getItem(LAST)||undefined});});}
+/* For the GST lookup service: a separate Google token that only tells who is signed in. It cannot open Drive. */
+let whoClient=null;
+window.AMS_WHO_TOKEN=async()=>{await loadGis();return new Promise((res,rej)=>{
+  whoClient=whoClient||google.accounts.oauth2.initTokenClient({client_id:CFG.googleClientId,scope:"openid https://www.googleapis.com/auth/userinfo.email",include_granted_scopes:false,callback:()=>{},error_callback:()=>{}});
+  whoClient.callback=r=>r.error||/\/auth\/drive/.test(r.scope||"")?rej(new Error(r.error||"scope")):res(r.access_token);whoClient.error_callback=e=>rej(new Error(e?.type||"popup"));
+  whoClient.requestAccessToken({prompt:"",login_hint:user&&!user.local?user.email:undefined});});};
 async function api(url,opt={},retry=true){
   if(!token||Date.now()>tokenExp){try{await getToken("");}catch(e){throw new Error("auth");}}
   const r=await fetch(url,{...opt,headers:{...(opt.headers||{}),Authorization:"Bearer "+token}});
