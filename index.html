@@ -246,8 +246,8 @@ const calmCaps=t=>/[a-z]/.test(t)?t:t.toLowerCase().replace(/[a-z0-9][a-z0-9']*/
 function gstinTidy(d,g){const S=x=>x==null?"":String(x).replace(/\s+/g," ").trim();const sc=g.slice(0,2),st=STATES[sc],pin=/^\d{6}$/.test(S(d.pincode))?S(d.pincode):"";
   const parts=[];(Array.isArray(d.parts)&&d.parts.length?d.parts:S(d.address).split(",")).map(S).filter(x=>x&&x!==pin&&x.toLowerCase()!==st.toLowerCase()).map(calmCaps).forEach(x=>{if(!parts.some(y=>y.toLowerCase()===x.toLowerCase()))parts.push(x);});
   return{name:S(d.name),tradeName:S(d.tradeName),regDate:S(d.regDate),constitution:S(d.constitution),gstStatus:S(d.gstStatus),taxpayerType:S(d.taxpayerType),address:parts.length?parts.concat(st,pin||[]).join(", "):"",pincode:pin,city:calmCaps(S(d.city)),state:sc};}
-async function gstCall(path,opt){const stop=new AbortController(),timer=setTimeout(()=>stop.abort(),25000);
-  try{const r=await fetch(gstUrl()+path,{...opt,signal:stop.signal,referrerPolicy:"no-referrer",credentials:"omit"});const j=await r.json();return r.ok?j:{error:j&&j.error||"down"};}catch(e){return{error:"down"};}finally{clearTimeout(timer);}}
+async function gstCall(path,opt){const stop=new AbortController(),timer=setTimeout(()=>stop.abort(),opt.wait||25000);
+  try{const r=await fetch(gstUrl()+path,{...opt,signal:stop.signal,referrerPolicy:"no-referrer",credentials:"omit"});const j=await r.json();return r.ok?j:{...j,error:j&&j.error||"down"};}catch(e){return{error:"down"};}finally{clearTimeout(timer);}}
 async function gstinAsk(g){
   if(navigator.onLine===false)return{ok:false,why:"offline"};
   for(let again=0;again<2;again++){
@@ -540,6 +540,10 @@ function gstr1(month){
   const tx=x=>!x.invType||x.invType==="tax",isB=x=>tx(x)&&!!party(x.partyId).gstin, isL=x=>tx(x)&&!isB(x)&&!calc(x).intra&&calc(x).total>B2CL_LIMIT;
   return{json,invs,notes:nts,adv,summary:{b2b:sec(invs.filter(isB)),b2cl:sec(invs.filter(isL)),b2cs:sec(invs.filter(x=>tx(x)&&!isB(x)&&!isL(x))),exp:sec(invs.filter(x=>x.invType==="exp")),nil:sec(invs.filter(x=>x.invType==="bos")),all:sec(invs),cdn:sec(nts)},hsnB:hsnArr(hB),hsnC:hsnArr(hC)};
 }
+/* Which credit pays which tax. IGST credit goes first, as the law asks: to IGST, then shared between CGST and SGST where their own
+   credit falls short, so the least cash is paid. CGST credit never pays SGST, nor the other way round. */
+function setOff(L,C){const l={...L},c={...C},u={ii:0,ic:0,is:0,cc:0,ci:0,ss:0,si:0};const use=(f,t,most)=>{const v=r2(Math.max(0,Math.min(c[f],l[t],most===undefined?Infinity:most)));c[f]=r2(c[f]-v);l[t]=r2(l[t]-v);u[f+t]=r2(u[f+t]+v);};
+  use("i","i");const nc=l.c-c.c,ns=l.s-c.s;use("i","c",nc);use("i","s",ns);use("i","c");use("i","s");use("c","c");use("c","i");use("s","s");use("s","i");return{left:l,carry:c,u};}
 function gstr3b(month){
   const L={i:0,c:0,s:0},RC={i:0,c:0,s:0},C={i:0,c:0,s:0};let outTx=0,rcmTx=0;
   let zeroTx=0,nilTx=0;db.invoices.filter(x=>mkey(x.date)===month).forEach(x=>{const k=calc(x);if(x.invType==="exp"){zeroTx+=k.txval;L.i+=k.iamt;return;}if(x.invType==="bos"){nilTx+=k.txval;return;}outTx+=k.txval;L.i+=k.iamt;L.c+=k.camt;L.s+=k.samt;});
@@ -550,10 +554,8 @@ function gstr3b(month){
   /* form note 1: add advances whose invoice is not made in the month, less advances set against invoices */
   const AV=advMonth(month).net;outTx+=AV.tx;L.i+=AV.i;L.c+=AV.c;L.s+=AV.s;
   Object.keys(L).forEach(k=>{L[k]=r2(L[k]);RC[k]=r2(RC[k]);C[k]=r2(C[k]);});
-  // set-off order: IGST credit -> IGST, CGST, SGST; CGST credit -> CGST, IGST; SGST credit -> SGST, IGST. RCM is paid in cash.
-  const liab={...L},cr={...C},used={i:0,c:0,s:0};
-  const use=(from,to)=>{const u=Math.min(cr[from],liab[to]);cr[from]=r2(cr[from]-u);liab[to]=r2(liab[to]-u);used[from]=r2(used[from]+u);};
-  use("i","i");use("i","c");use("i","s");use("c","c");use("c","i");use("s","s");use("s","i");
+  /* reverse charge is always paid in cash */
+  const so=setOff(L,C),liab=so.left,cr=so.carry,used={i:r2(so.u.ii+so.u.ic+so.u.is),c:r2(so.u.cc+so.u.ci),s:r2(so.u.ss+so.u.si)};
   const cash={i:r2(liab.i+RC.i),c:r2(liab.c+RC.c),s:r2(liab.s+RC.s)};
   return{adv:AV,outTx:r2(outTx),zeroTx:r2(zeroTx),nilTx:r2(nilTx),rcmTx:r2(rcmTx),L,RC,C,used,cash,cashTotal:r2(cash.i+cash.c+cash.s),carry:cr};
 }
@@ -1085,7 +1087,7 @@ function flowLanes(){return once("lanes",()=>{
   {k:"tax",t:"GST and income tax",ic:"gst",can:"gst",next:["sales","A new month starts again with Sales"],rows:[...(comp?[
     [T(`CMP-08 · ${q[0]}`,cq.filed?"Filed":`${money0(cq.cgst+cq.sgst)} · due ${fmtDate(q[4])}`,GT("cmp"),B)],[T("GSTR-4 annual return",`Due 30 Jun ${y+1}`,GT("cmp"))]]:[
     [T(late1?"GSTR-1":"GSTR-1 · "+Mn,late1?`${plural(late1,"month")} not filed`:"Due 11th next month",GM,{...K,...hot(late1)})],[T("GSTR-2B matching",G2?(n2?`${n2} to look at`:"All matched"):`Choose the file of ${MONTHS[+m2.slice(5)-1]}`,GT("2b"),hot(n2)),T("IMS: accept or reject","On the GST portal",GT("month"))],
-    [T("GSTR-3B · pay tax",late3?`${plural(late3,"month")} not filed`:`${money0(g3.cashTotal)} in cash for ${Mn}`,GM,{...B,badge:late3})],[T("GSTR-9 annual return",g9?"Filed":`FY ${fyLabel()} · due 31 Dec ${y+1}`,GT("g9"))]]),
+    [T("GSTR-3B · pay tax",late3?`${plural(late3,"month")} not filed`:`${money0(g3.cashTotal)} in cash for ${Mn}`,GM,{...B,badge:late3})],[T("File GST online","Send, pay and approve with an OTP",`ui.gstTab='file';go('gst')`,B)],[T("GSTR-9 annual return",g9?"Filed":`FY ${fyLabel()} · due 31 Dec ${y+1}`,GT("g9"))]]),
     [T("TDS and TCS returns",`Forms 140, 143, 138`,"go('tdsret')"),T("TDS deducted from you",money0(tdsR),"ui.tdsTab='recv';go('tdsret')")],[T("My GST account","Ledgers and notices","go('gstacct')"),T("Advance tax","Next "+nextAdvance(),"go('itr')")],[T("Income tax return","Tax estimate and ITR working","go('itr')",K)]]}];});}
 /* arrows between two rows: one box to two, two to one, or side by side */
 function flowArrow(a,b){const P={"1-1":["M50 0V12",[50]],"2-1":["M25 0V6H75M75 0V6M50 6V12",[50]],"1-2":["M50 0V6M25 12V6H75V12",[25,75]],"2-2":["M25 0V12M75 0V12",[25,75]]}[`${a}-${b}`];return `<div class="arr" aria-hidden="true"><svg viewBox="0 0 100 15" preserveAspectRatio="none"><path d="${P[0]}"/></svg>${P[1].map(x=>`<u style="left:${x}%"></u>`).join("")}</div>`;}
@@ -1434,7 +1436,7 @@ ${[["11A · Advances received, not invoiced yet",g1.adv.at,1],["11B · Earlier a
 <tr><td>12 · HSN summary (B2B tab / B2C tab)</td><td class="n">${g1.hsnB.length} / ${g1.hsnC.length} rows</td><td class="n"></td><td class="n"></td></tr>
 <tr><td>13 · Documents issued</td><td class="n">${g1.invs.length}</td><td class="n"></td><td class="n"></td></tr></tbody>
 <tfoot><tr><td>Total${s.cdn.n||g1.adv.at.length||g1.adv.pd.length?" of invoices":""}</td><td class="n">${s.all.n}</td><td class="n">${money(s.all.tx).slice(1)}</td><td class="n">${money(s.all.tax).slice(1)}</td></tr></tfoot></table>
-<div class="row" style="padding:14px"><button class="btn pri" onclick="App.fileOnline('GSTR-1')" ${issues.length?"disabled":""}>File GSTR-1 online</button><button class="btn" onclick="App.dlGstr1()">Download GSTR-1 JSON (backup)</button></div></div>
+<div class="row" style="padding:14px"><button class="btn pri" onclick="App.fileOnline('GSTR-1')" ${issues.length?"disabled":""}>File GSTR-1 online</button><button class="btn" onclick="App.dlGstr1()">Download GSTR-1 JSON (backup)</button>${filed("GSTR-1")?"":`<button class="btn" onclick="App.markFiled('GSTR-1')">I filed it on the portal myself</button>`}</div></div>
 <div class="card"><h2 style="margin-bottom:8px">GSTR-3B</h2>
 <div class="sumrow"><span>3.1(a) Outward taxable</span><span>${money(g3.outTx)}</span></div>${Math.abs(g3.adv.tx)>0.004?`<div class="sumrow sub"><span>Of which advances, less those invoiced</span><span>${money(g3.adv.tx)}</span></div>`:""}${g3.zeroTx?`<div class="sumrow"><span>3.1(b) Zero-rated (exports)</span><span>${money(g3.zeroTx)}</span></div>`:""}${g3.nilTx?`<div class="sumrow"><span>3.1(c) Nil-rated and exempt</span><span>${money(g3.nilTx)}</span></div>`:""}
 <div class="sumrow sub"><span>Output IGST</span><span>${money(g3.L.i)}</span></div><div class="sumrow sub"><span>Output CGST</span><span>${money(g3.L.c)}</span></div><div class="sumrow sub"><span>Output SGST</span><span>${money(g3.L.s)}</span></div>
@@ -1442,7 +1444,7 @@ ${[["11A · Advances received, not invoiced yet",g1.adv.at,1],["11B · Earlier a
 <div class="sumrow"><span>4A Input tax credit</span><span>${money(g3.C.i+g3.C.c+g3.C.s)}</span></div>
 <div class="sumrow b"><span>Pay in cash</span><span>${money(g3.cashTotal)}</span></div>
 <p class="sub">IGST ${money0(g3.cash.i)} · CGST ${money0(g3.cash.c)} · SGST ${money0(g3.cash.s)}. ITC set off in the legal order; reverse charge is paid in cash.${g3.carry.i+g3.carry.c+g3.carry.s>0?` ITC carried forward: ${money0(g3.carry.i+g3.carry.c+g3.carry.s)}.`:""}</p>
-<button class="btn pri" onclick="App.fileOnline('GSTR-3B')" ${filed("GSTR-1")?"":"disabled"}>File GSTR-3B online</button>${filed("GSTR-1")?"":`<p class="sub">Outward tax in 3B is locked to GSTR-1, so file GSTR-1 first.</p>`}</div>
+<button class="btn pri" onclick="App.fileOnline('GSTR-3B')" ${filed("GSTR-1")?"":"disabled"}>File GSTR-3B online</button>${filed("GSTR-1")&&!filed("GSTR-3B")?` <button class="btn" onclick="App.markFiled('GSTR-3B')">I filed it on the portal myself</button>`:""}${filed("GSTR-1")?"":`<p class="sub">Outward tax in 3B is locked to GSTR-1, so file GSTR-1 first.</p>`}</div>
 <div class="card"><h2 style="margin-bottom:8px">IMS and GSTR-2B</h2><p class="sub">Supplier invoices for ${monthLabel(m)} in your books: ${db.bills.filter(b=>mkey(b.date)===m&&!b.rcm).length}. ${db.gst2b&&db.gst2b[m]?`GSTR-2B is matched: ${plural(twobAll().out[m].filter(x=>["diff","num","none"].includes(x.st)).length+twobMissing(m).length,"thing")} to look at.`:"Download GSTR-2B from the portal and AMS matches it with these bills."}</p><button class="btn pri" onclick="ui.m2b='${m}';ui.gstTab='2b';render()">${db.gst2b&&db.gst2b[m]?"See the matching":"Match GSTR-2B"}</button><p class="sub" style="margin-top:10px">Accepting or rejecting invoices in IMS is done on the portal itself until the filing partner is connected.</p></div></div>`;
 }
 
@@ -1491,7 +1493,7 @@ ${[["inv","Tax invoice"],["quote","Quotation"],["proforma","Proforma invoice"],[
 <p class="sub" style="margin:0">Saved for this device only.</p></div>
 ${viewSettingsMore()}
 <div class="card"><h2 style="margin-bottom:8px">Filing partners</h2>
-<div class="sumrow"><span>GST Suvidha Provider (GSTR-1, 1A, IMS, 2B, 3B, e-invoice, e-way bill)</span><span class="chip c-warn">Not connected</span></div>
+<div class="sumrow"><span>GST Suvidha Provider (GSTR-1, 1A, IMS, 2B, 3B, e-invoice, e-way bill)</span>${GF.mode==="live"?'<span class="chip c-ok">On</span>':GF.mode==="test"?'<span class="chip c-info">Test only</span>':window.AMS_CLOUD?'<span class="chip c-warn">Not connected</span>':'<span class="chip c-mute">Only on the website</span>'}</div>
 <div class="sumrow"><span>Customer and supplier details from the GSTIN</span>${gstUrl()?'<span class="chip c-ok">On</span>':window.AMS_CLOUD?'<span class="chip c-warn">Not connected</span>':'<span class="chip c-mute">Only on the website</span>'}</div>
 <div class="sumrow"><span>e-Return Intermediary (ITR e-file and e-verify)</span><span class="chip c-warn">Not connected</span></div>
 <p class="sub">The other two connect once IGRI signs agreements with a GSP and an ERI partner. Until then every return can be downloaded as a portal-ready file.</p></div>
@@ -1861,7 +1863,7 @@ const SEC_ACTIONS={
 };
 /* Which actions each login may run. Anything not listed follows the screen it sits on. */
 const ACTION_RULE={owner:["closeYear","booksFromDlg","backupNow","backupFolder","backupOff","filesZip","filesUnzip","impFiles","impSet","impMap","impPlan","impBack","impGo","impUndo","depMethod","saveNumbering","mergeParty","mergeItem","mergePartyDlg","mergeItemDlg","saveGstReg","sealSetup","sealOff","setLock","clearLock","addCompany","delCompany","deleteCurrent","purgeBiz","purgeBizGo","restoreBiz","exportAll","exportOne","restore","doImport","listedDemo","setupBlank","saveBrand","setTpl","uploadImg","removeImg","bankDlg","bankOnDocs","branchDlg","delBranch","constChanged","applyListed","fetchListed","saveBiz","gstSendOtp","gstVerify","gstDisconnect","previewTpl","sendSetDlg","sendSetSave"],
-  head:["repeatDlg","repeatStop","conDlg","conSave","conDone","stageLink","retDlg","fxRateSet","fxPost","twobFile","twobSame","twobSkip","twobAdd","claimOk","claimNo","claimUndo","claimPayDlg","openYear","historyDlg","advDlg","advKindDlg","advUseDlg","advUndo","advBackDlg","payMany","payFile","preDlg","prePost","preStop","planDlg","planDel","fcEveryday","watchDlg","watchSave","challanDlg","empDlg","saveEmp","postPayrun","paySalaries","payDueDlg","priceLevelDlg","readBill","billFromAI","savePaySet","tcsTypesDlg","assetDlg","saveAsset","postDep","disposeDlg","itOpenDlg","setBudget","brsBal","chqOffsetDlg","chqBounce","expCatDlg","saveRemind","markFiledP","einvOne","einvBulk","irnDlg","saveIrn","cancelIrn","irnImport","irnFile","irnApply","ewbSave","ewbNo","ewbBulk","recurDlg","toggleRecur","refundDlg","tdsDlg","coaDlg","journalDlg","saveJournal","reverseJournal","personDlg","delPerson","adviserDlg","delAdviser","fileOnline","markFiled","addAccount","advanceDlg","userDlg","resetPw","toggleUser","toggleEntry","grant","revoke","redrawGrant"],
+  head:["repeatDlg","repeatStop","conDlg","conSave","conDone","stageLink","retDlg","fxRateSet","fxPost","twobFile","twobSame","twobSkip","twobAdd","claimOk","claimNo","claimUndo","claimPayDlg","openYear","historyDlg","advDlg","advKindDlg","advUseDlg","advUndo","advBackDlg","payMany","payFile","preDlg","prePost","preStop","planDlg","planDel","fcEveryday","watchDlg","watchSave","challanDlg","empDlg","saveEmp","postPayrun","paySalaries","payDueDlg","priceLevelDlg","readBill","billFromAI","savePaySet","tcsTypesDlg","assetDlg","saveAsset","postDep","disposeDlg","itOpenDlg","setBudget","brsBal","chqOffsetDlg","chqBounce","expCatDlg","saveRemind","markFiledP","einvOne","einvBulk","irnDlg","saveIrn","cancelIrn","irnImport","irnFile","irnApply","ewbSave","ewbNo","ewbBulk","recurDlg","toggleRecur","refundDlg","tdsDlg","coaDlg","journalDlg","saveJournal","reverseJournal","personDlg","delPerson","adviserDlg","delAdviser","fileOnline","markFiled","gfOtp","gfVerify","gfChecked","gfAgain","gfCompared","gfSend","gfResume","gfClear","gfPayLoad","gfPaidIn","gfPayAsk","gfPayNow","gfPaidCheck","gfEvc","gfFile","gfTrack","gfReapprove","addAccount","advanceDlg","userDlg","resetPw","toggleUser","toggleEntry","grant","revoke","redrawGrant"],
   edit:["alsoKind","delExpense","ignore","chqClear","printChq","payInp","payslip","setTcs","payTdsCalc"]};
 /* saved entries are not listed here: the audit trail records those by itself, with their values */
 const ACTION_LABEL={postAll:"Posted bank lines",ignore:"Ignored a bank line",exportAll:"Exported all businesses",exportOne:"Exported this business",doImport:"Imported books",restoreBiz:"Restored a business",importMastersFile:"Imported customers, suppliers or items"};
@@ -2608,7 +2610,7 @@ ${d.invType==="exp"?`<div><label for="ew-ps">State of the port of export</label>
 };
 
 function viewGst(){const t=ui.gstTab||(db.biz.scheme==="composition"?"cmp":"month");
-  return `<div class="tabs" style="margin-bottom:14px">${[["month","Monthly returns"],["2b","GSTR-2B matching"],["einv","e-Invoice and e-way bill"],["g9","Annual return (GSTR-9)"],["cmp","Composition (CMP-08)"]].map(([k,l])=>`<button class="tab ${t===k?"on":""}" onclick="ui.gstTab='${k}';render()">${l}</button>`).join("")}</div>`+(t==="2b"?view2b():t==="einv"?viewEinv():t==="g9"?viewGstr9():t==="cmp"?viewCmp():(db.biz.scheme==="composition"?`<div class="note warn">This business is under composition: GSTR-1 and 3B don't apply. Use the Composition tab.</div>`:"")+viewGstMonthly());}
+  return `<div class="tabs" style="margin-bottom:14px">${[["month","Monthly returns"],["file","File online"],["2b","GSTR-2B matching"],["einv","e-Invoice and e-way bill"],["g9","Annual return (GSTR-9)"],["cmp","Composition (CMP-08)"]].map(([k,l])=>`<button class="tab ${t===k?"on":""}" onclick="ui.gstTab='${k}';render()">${l}</button>`).join("")}</div>`+(t==="file"?viewFile():t==="2b"?view2b():t==="einv"?viewEinv():t==="g9"?viewGstr9():t==="cmp"?viewCmp():(db.biz.scheme==="composition"?`<div class="note warn">This business is under composition: GSTR-1 and 3B don't apply. Use the Composition tab.</div>`:"")+viewGstMonthly());}
 {const _nd=newDraft;newDraft=function(k){const d=_nd(k);if(k==="inv"&&db.biz&&db.biz.scheme==="composition")d.invType="bos";return d;};}
 
 /* ---------- batch 5a: bring books from Tally, GimBooks, Zoho Books, Vyapar, QuickBooks, Busy, Marg, NCH or any Excel/CSV ---------- */
@@ -3536,6 +3538,226 @@ const REPEAT_ACTIONS={
   repeatStop(id){const r=db.repeats.find(x=>x.id===id);r.active=!r.active;if(r.active)while(r.next<addDays(today(),-31))r.next=stepDate2(r);save();render();},
 };
 
+/* ---------- file GSTR-1 and GSTR-3B from AMS ----------
+   The website asks IGRI's service (gst-service/filing.js), which holds the Sandbox keys and passes each step to the GST portal.
+   Nothing is filed without the OTP the portal sends to the signatory. A month is marked filed only when the connection is live and
+   the portal lists the return with its ARN. Practice and test runs are kept apart and never touch the filing record.
+   db.gstFile keeps where each return has got to, so a closed page never leads to paying or filing twice. */
+const GF={mode:"",prac:false,mem:{},busy:"",err:null,ret:"GSTR-1",month:"",otp:"",pay:null,open:{},wait:[8,10,12,15,15,20,30,30]},GF_PASS="igri-ams-gst-file";
+const gfMode=()=>GF.prac?"practice":GF.mode,gfReal=()=>gfMode()==="live",gfReach=()=>["practice","test","live"].includes(gfMode());
+const gfFiled=(ret,m)=>db.filings.find(f=>f.type===ret&&f.period===m);
+const gfKey=()=>`${GF.ret}|${GF.month}|${gfMode()}`;
+const gfStore=()=>GF.prac?(GF.mem[reg.current]||(GF.mem[reg.current]={})):db.gstFile||{};
+const gfJob=()=>gfStore()[gfKey()]||{st:"check"};
+function gfPut(o,key){key=key||gfKey();const J=GF.prac?gfStore():db.gstFile||(db.gstFile={});J[key]={...(J[key]||{st:"check"}),...o,at:new Date().toISOString()};if(!GF.prac)save();}
+function gfPasses(v){try{if(v===undefined)return JSON.parse(localStorage.getItem(GF_PASS)||"{}")||{};localStorage.setItem(GF_PASS,JSON.stringify(v));}catch(e){}return v||{};}
+const gfPassKey=()=>gfMode()+"|"+db.biz.gstin;
+const gfPass=()=>{const p=GF.prac?GF.mem.pass:gfPasses()[gfPassKey()];return p&&p.until>Date.now()?p:null;};
+function gfPassSet(p){if(GF.prac){GF.mem.pass=p;return;}const a=gfPasses();if(p)a[gfPassKey()]={pass:p.pass,until:p.until};else delete a[gfPassKey()];gfPasses(a);}
+async function gfAskMode(){if(!window.AMS_CLOUD)GF.mode="claude";else if(!gstUrl())GF.mode="off";else if(navigator.onLine===false)GF.mode="offline";else{const r=await gstCall("/",{});GF.mode=r.error?"offline":["test","live"].includes(r.filing)?r.filing:"off";}
+  if(route==="gst"&&ui.gstTab==="file"&&!document.querySelector(".dlg"))render();}
+
+/* ---- the figures ---- */
+const gfZero=()=>({i:0,c:0,s:0}),gfSum=o=>r2(o.i+o.c+o.s),gfAmt=o=>({iamt:r2(o.i),camt:r2(o.c),samt:r2(o.s),csamt:0});
+/* Input tax credit by its row in table 4A. Its total must equal the credit in gstr3b(). */
+function gfItc(month){const T={IMPG:gfZero(),IMPS:gfZero(),ISRC:gfZero(),ISD:gfZero(),OTH:gfZero()};const add=(k,x,m)=>{T[k].i+=m*x.iamt;T[k].c+=m*x.camt;T[k].s+=m*x.samt;};
+  db.bills.filter(x=>mkey(x.date)===month&&x.itc!==false).forEach(x=>add(!x.rcm?"OTH":party(x.partyId).state==="96"||x.pos==="96"?"IMPS":"ISRC",calc(x),1));
+  db.bills.filter(x=>x.boe&&x.boe.date&&mkey(x.boe.date)===month&&x.itc!==false).forEach(x=>T.IMPG.i+=+x.boe.igst||0);
+  db.expenses.filter(e=>mkey(e.date)===month&&e.itc).forEach(e=>{const t=expTax(e);T.OTH.c+=r2(t/2);T.OTH.s+=r2(t-r2(t/2));});
+  (db.notes||[]).filter(n=>n.docType==="pdn"&&n.itc!==false&&mkey(n.date)===month).forEach(n=>add("OTH",calc(n),-1));
+  Object.values(T).forEach(o=>["i","c","s"].forEach(k=>o[k]=r2(o[k])));return T;}
+const GF_POS=/^(3[0-8]|[12]\d|0[1-9]|97)$/;
+function gf3bBody(month,intr){const g=gstr3b(month),T=gfItc(month);let zi=0;const U={},K={},ex={inter:0,intra:0};
+  db.invoices.filter(x=>mkey(x.date)===month&&x.invType==="exp").forEach(x=>zi+=calc(x).iamt);zi=r2(zi);
+  const far=(x,m)=>{const p=party(x.partyId),k=calc(x);if(k.intra||x.invType==="exp"||x.invType==="bos"||!GF_POS.test(x.pos||""))return;const B=!p.gstin?U:/composition/i.test(p.taxpayerType||"")?K:null;if(!B)return;const o=B[x.pos]||(B[x.pos]={pos:x.pos,txval:0,iamt:0});o.txval+=m*k.txval;o.iamt+=m*k.iamt;};
+  db.invoices.filter(x=>mkey(x.date)===month).forEach(x=>far(x,1));(db.notes||[]).filter(n=>n.docType!=="pdn"&&mkey(n.date)===month).forEach(n=>far(n,n.docType==="cn"?-1:1));
+  db.bills.filter(x=>mkey(x.date)===month&&!x.rcm&&!x.boe).forEach(x=>{const k=calc(x);k.lines.forEach(l=>{if(!(+l.gst))ex[k.intra?"intra":"inter"]+=l.txval;});});
+  const rows=B=>Object.values(B).map(o=>({pos:o.pos,txval:r2(o.txval),iamt:r2(o.iamt)})).filter(o=>o.txval>0);const none=ty=>({ty,...gfAmt(gfZero())});
+  return{gstin:db.biz.gstin,ret_period:month.slice(5)+month.slice(0,4),
+    sup_details:{osup_det:{txval:g.outTx,...gfAmt({...g.L,i:g.L.i-zi})},osup_zero:{txval:g.zeroTx,iamt:zi,csamt:0},osup_nil_exmp:{txval:g.nilTx},isup_rev:{txval:g.rcmTx,...gfAmt(g.RC)},osup_nongst:{txval:0}},
+    inter_sup:{unreg_details:rows(U),comp_details:rows(K),uin_details:[]},
+    itc_elg:{itc_avl:Object.keys(T).map(ty=>({ty,...gfAmt(T[ty])})),itc_rev:[none("RUL"),none("OTH")],itc_net:gfAmt(g.C),itc_inelg:[none("RUL"),none("OTH")]},
+    inward_sup:{isup_details:[{ty:"GST",inter:r2(ex.inter),intra:r2(ex.intra)},{ty:"NONGST",inter:0,intra:0}]},
+    intr_ltfee:{intr_details:gfAmt(intr||gfZero())}};}
+function gf1Body(month){const{hash,...j}=gstr1(month).json;return j;}
+const gf1Nil=month=>{const g=gstr1(month);return!g.invs.length&&!g.notes.length&&!g.adv.jsAt.length&&!g.adv.jsPd.length;};
+const gf3Nil=month=>{const b=gf3bBody(month);const n=o=>typeof o==="number"?Math.abs(o)>0.004:o&&typeof o==="object"?Object.values(o).some(n):false;return!n(b);};
+const gfDue=(ret,m)=>{const d=mkey(addDays(m+"-28",5));return d+(ret==="GSTR-1"?"-11":"-20");};
+/* interest at 18% a year on the part paid in cash, for the days after the due date: a starting figure to check */
+function gfInterest(month){const late=-daysTo(gfDue("GSTR-3B",month));if(late<=0)return null;const c=gstr3b(month).cash,f=x=>Math.round(x*0.18*late/365);return{late,i:f(c.i),c:f(c.c),s:f(c.s)};}
+const gfMark=x=>{let a=5381;const t=JSON.stringify(x);for(let i=0;i<t.length;i++)a=(a*33^t.charCodeAt(i))>>>0;return a.toString(36)+t.length;};
+const gfBody=(J)=>GF.ret==="GSTR-1"?gf1Body(GF.month):gf3bBody(GF.month,(J||gfJob()).intr);
+/* what must be put right before anything is sent */
+function gfStops(){const m=GF.month,S=[];if(db.biz.scheme==="composition")S.push("This business is under composition, so it does not file these returns.");
+  if(!validGstin(db.biz.gstin))S.push("Your own GSTIN in the company profile is not valid.");
+  if(m>=mkey(today()))S.push(`${monthLabel(m)} is not over yet. It can be filed from ${fmtDate(mkey(addDays(m+"-28",5))+"-01")}.`);
+  const g1=gstr1(m);g1.invs.concat(g1.notes).forEach(i=>{const p=party(i.partyId);if(p.gstin&&!validGstin(p.gstin))S.push(`${i.no}: the customer's GSTIN ${p.gstin} is not valid.`);if(calc(i).lines.some(l=>!l.hsn))S.push(`${i.no}: a line has no HSN or SAC code.`);});
+  if(GF.ret==="GSTR-3B"){const g=gstr3b(m);if([g.L,g.C].some(o=>["i","c","s"].some(k=>o[k]<-0.004)))S.push("Credit notes or debit notes are more than the month's tax, so a figure is below zero. File this month on the GST portal.");
+    const T=gfItc(m);if(["i","c","s"].some(k=>Math.abs(Object.values(T).reduce((a,o)=>a+o[k],0)-g.C[k])>0.02))S.push("The input tax credit does not add up by type. Please tell IGRI before filing.");
+    if(gfReal()&&!gfFiled("GSTR-1",m))S.push(`File GSTR-1 of ${monthLabel(m)} first. If you filed it on the portal, open Monthly returns and enter its ARN.`);}
+  return S;}
+
+/* ---- paying: which credit pays what, and how much cash ---- */
+function gfPlan(ret,bal){const N=ret.tx_pmt&&ret.tx_pmt.net_tax_pay;if(!Array.isArray(N)||!N.length)return null;const pick=t=>N.find(x=>+x.trans_typ===t)||{},n=(r,k,f)=>+((r[k]||{})[f])||0;const A=pick(30002),B=pick(30003),H=[["i","igst"],["c","cgst"],["s","sgst"]];
+  const L=gfZero(),RC=gfZero();H.forEach(([k,g])=>{L[k]=n(A,g,"tx");RC[k]=n(B,g,"tx");});const cess=n(A,"cess","tx")+n(B,"cess","tx")+n(A,"cess","intr")+n(B,"cess","intr");
+  const all=N.flatMap(r=>["igst","cgst","sgst","cess"].flatMap(g=>["tx","intr","fee"].map(f=>n(r,g,f))));if(cess||all.some(x=>x<0))return{odd:true};
+  const b=bal.itc_bal||{},x=bal.itc_blck_bal||{},whole=all.every(Number.isInteger),C=gfZero();H.forEach(([k,g])=>{const v=Math.max(0,(+b[g+"_bal"]||0)-(+x[g+"_blck_bal"]||0));C[k]=whole?Math.floor(v):r2(v);});
+  const o=setOff(L,C),need={},short=[];const cb=bal.cash_bal||{};
+  H.forEach(([k,g])=>{const w={tx:r2(o.left[k]+RC[k]),intr:r2(n(A,g,"intr")+n(B,g,"intr")),fee:r2(n(A,g,"fee")+n(B,g,"fee"))};need[k]=w;[["tx","tax"],["intr","interest"],["fee","late fee"]].forEach(([f,l])=>{const have=+((cb[g]||{})[f])||0;if(w[f]-have>0.004)short.push({head:g.toUpperCase(),what:l,need:w[f],have,add:r2(w[f]-have)});});});
+  const cash=(r,t,T)=>({liab_ldg_id:0,trans_typ:t,ipd:T.i,cpd:T.c,spd:T.s,cspd:0,i_intrpd:n(r,"igst","intr"),c_intrpd:n(r,"cgst","intr"),s_intrpd:n(r,"sgst","intr"),cs_intrpd:0,c_lfeepd:n(r,"cgst","fee"),s_lfeepd:n(r,"sgst","fee")});
+  const net=(r,t,d)=>({trans_typ:t,trans_desc:d,liab_ldg_id:0,...Object.fromEntries(["igst","cgst","sgst","cess"].map(g=>[g,{tx:n(r,g,"tx"),intr:n(r,g,"intr"),...(g==="cgst"||g==="sgst"?{fee:n(r,g,"fee")}:{})}]))});
+  const u=o.u,credit=r2(Object.values(u).reduce((a,v)=>a+v,0));
+  return{L,RC,C,u,need,short,credit,cash:r2(Object.values(need).reduce((a,w)=>a+w.tx+w.intr+w.fee,0)),interest:r2(Object.values(need).reduce((a,w)=>a+w.intr,0)),fee:r2(Object.values(need).reduce((a,w)=>a+w.fee,0)),total:r2(all.reduce((a,v)=>a+v,0)),
+    body:{pdcash:[cash(A,30002,o.left),cash(B,30003,RC)],...(credit?{pditc:{liab_ldg_id:0,trans_typ:30002,i_pdi:u.ii,i_pdc:u.ci,i_pds:u.si,c_pdi:u.ic,c_pdc:u.cc,s_pdi:u.is,s_pds:u.ss,cs_pdcs:0}}:{}),nettaxpay:[net(A,30002,"Other than reverse charge"),net(B,30003,"Reverse charge")]}};}
+const gfPaid=ret=>{const p=ret.tx_pmt||{},n=o=>Object.entries(o||{}).reduce((a,[k,v])=>a+(/^(liab|trans|tran)/.test(k)?0:+v||0),0);return(p.pdcash||[]).reduce((a,x)=>a+n(x),0)+[].concat(p.pditc||[]).reduce((a,x)=>a+n(x),0)>0;};
+
+/* ---- the portal's copy of GSTR-1 against the books ---- */
+function gfCompare(sec){const j=gf1Body(GF.month),v=(l,f)=>(l||[]).flatMap(x=>x[f]||[]),tx=l=>r2(l.reduce((a,i)=>a+i.itms.reduce((s,t)=>s+(t.itm_det?t.itm_det.txval:t.txval),0),0));
+  const O={B2B:["Invoices to businesses",v(j.b2b,"inv")],B2CL:["Large invoices to consumers",v(j.b2cl,"inv")],EXP:["Exports",v(j.exp,"inv")],CDNR:["Credit and debit notes, businesses",v(j.cdnr,"nt")],CDNUR:["Credit and debit notes, others",j.cdnur||[]]};
+  const get=k=>sec.find(x=>x.sec_nm===k)||{};const R=Object.entries(O).map(([k,[l,a]])=>({l,n:a.length,tx:/^CDN/.test(k)?null:tx(a),pn:+get(k).ttl_rec||0,ptx:/^CDN/.test(k)?null:+get(k).ttl_tax||0}));
+  R.splice(2,0,{l:"Other sales to consumers",n:null,tx:r2((j.b2cs||[]).reduce((a,x)=>a+x.txval,0)),pn:null,ptx:+get("B2CS").ttl_tax||0});
+  return R.map(r=>({...r,ok:(r.n===null||r.n===r.pn)&&(r.tx===null||Math.abs(r.tx-r.ptx)<=1)})).filter(r=>r.n||r.pn||r.tx||r.ptx);}
+
+/* ---- talking to the service, or pretending to ---- */
+const gfSleep=t=>new Promise(r=>setTimeout(r,t));
+async function gfPretend(path,b){await gfSleep(GF.quick?5:900);const X=GF.sim||(GF.sim={dep:0});
+  if(path==="/file/connect")return b.otp===undefined?{sent:true}:{pass:"practice",until:Date.now()+6*3600e3};
+  const k=b.ret+b.month;if(b.op==="save"){X[k]=b.body;return{ref:"practice-ref"};}if(b.op==="proceed"||b.op==="reset")return{ref:"practice-ref"};if(b.op==="status")return{st:"P"};
+  if(b.op==="summary"){const j=X[k]||{},v=(l,f)=>(l||[]).flatMap(x=>x[f]||[]),S=(n,l)=>({sec_nm:n,ttl_rec:l.length,ttl_tax:r2(l.reduce((a,i)=>a+(i.itms||[]).reduce((s,t)=>s+(t.itm_det?t.itm_det.txval:t.txval),0),0))});return{sum:"practice",sec:[S("B2B",v(j.b2b,"inv")),S("B2CL",v(j.b2cl,"inv")),S("EXP",v(j.exp,"inv")),S("CDNR",v(j.cdnr,"nt")),S("CDNUR",j.cdnur||[]),{sec_nm:"B2CS",ttl_rec:(j.b2cs||[]).length,ttl_tax:r2((j.b2cs||[]).reduce((a,x)=>a+x.txval,0))}]};}
+  const y=X[k];if(b.op==="details"){const d=y.sup_details,n=y.intr_ltfee.intr_details,z=Math.round,H=(o,i)=>({igst:{tx:z(o.iamt),intr:i?z(n.iamt):0},cgst:{tx:z(o.camt),intr:i?z(n.camt):0,fee:0},sgst:{tx:z(o.samt),intr:i?z(n.samt):0,fee:0},cess:{tx:0,intr:0}});const A={...d.osup_det,iamt:d.osup_det.iamt+d.osup_zero.iamt};return{ret:{...y,tx_pmt:{net_tax_pay:[{trans_typ:30002,...H(A,1)},{trans_typ:30003,...H(d.isup_rev,0)}]}}};}
+  if(b.op==="balance"){const c=y.itc_elg.itc_net,m=X.paidIn?1e7:0;const w=()=>({tx:m,intr:m,fee:m});return{bal:{cash_bal:{igst:w(),cgst:w(),sgst:w()},itc_bal:{igst_bal:c.iamt,cgst_bal:c.camt,sgst_bal:c.samt}}};}
+  if(b.op==="offset")return{paid:true};if(b.op==="otp")return{sent:true};if(b.op==="file")return{ack:"PRACTICE"};if(b.op==="track")return{filed:true,arn:"PRACTICE-NOT-FILED",on:""};return{error:"invalid"};}
+const GF_RISK=["offset","file"];
+async function gfAsk(path,body){if(GF.prac)return gfPretend(path,body);if(navigator.onLine===false)return{error:"offline"};const risky=GF_RISK.includes(body.op);
+  for(let again=0;again<2;again++){
+    if(!gstPass()){let t="";try{t=await window.AMS_WHO_TOKEN();}catch(e){return{error:"signin"};}const s=await gstCall("/session",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({token:t})});if(!s.session)return{error:s.error};gstPass(s.session);}
+    const r=await gstCall(path,{method:"POST",wait:risky?120000:75000,headers:{"Content-Type":"application/json",Authorization:"Bearer "+gstPass()},body:JSON.stringify(body)});
+    if(r.pass)gfPassSet(r);
+    if(r.error==="signin"){gstPass("");if(!again)continue;}
+    if(r.error==="connect")gfPassSet(null);
+    if(r.error==="down"&&risky)r.error="unsure";
+    return r;}}
+const GF_WHY={signin:"<b>Google needs to confirm who you are first.</b> Press the button again and choose your account.",notallowed:"<b>Your Google account is not on the list for GST filing.</b> Ask IGRI to add it.",connect:"<b>The GST portal's permission has ended.</b> Connect again with an OTP, then carry on from here.",
+  offline:"<b>This device is offline.</b> Nothing was sent.",off:"<b>Filing is not switched on yet.</b> Nothing was sent.",limit_all:"<b>The shared limit for filing has been reached this month.</b> Please tell IGRI.",credits:"<b>IGRI's filing credits have run out.</b> Please tell IGRI.",key:"<b>The filing service needs attention from IGRI.</b> Please tell IGRI.",
+  busy:"<b>The service is busy.</b> Try again in a minute.",otp:"<b>That does not look like an OTP.</b> It is the number the GST portal sent.",pan:"<b>That PAN is not in the right form.</b>",user:"<b>Enter your GST portal username.</b>",changed:"<b>The return on the portal changed after you compared it.</b> Nothing was filed. Send the figures again."};
+class GfStop extends Error{constructor(r){super("gf");this.r=r;}}
+const gfTell=r=>r.error==="portal"?`<b>The GST portal said:</b> ${h(r.say||"The request was not accepted.")}${r.cd?` <span class="sub">(${h(r.cd)})</span>`:""}`:GF_WHY[r.error]||"<b>The filing service did not answer.</b> Try again in a minute.";
+/* one step at a time; if the business, return or month was changed meanwhile, the answer is left for "Check again" */
+async function gfRun(text,fn){if(GF.busy)return;GF.busy=text;GF.err=null;const own=reg.current+gfKey(),key=gfKey(),ret=GF.ret==="GSTR-1"?"r1":"r3b",month=GF.month;render();
+  const here=()=>reg.current+gfKey()===own;const X={say(t){GF.busy=t;if(here())render();},put(o){if(!here())throw new GfStop(null);gfPut(o,key);if(o.st==="check")GF.open[reg.current+key]=false;},
+    async ask(path,b){const r=await gfAsk(path,b);if(!here())throw new GfStop(null);if(!r||r.error)throw new GfStop(r||{error:"down"});return r;},
+    do(op,b){const p=gfPass();if(!p)throw new GfStop({error:"connect"});return X.ask("/file/step",{pass:p.pass,op,ret,month,...b});}};
+  try{await fn(X);}catch(e){if(!(e instanceof GfStop)){console.error(e);GF.err={error:"down"};}else GF.err=e.r;}
+  GF.busy="";if(route==="gst"&&ui.gstTab==="file")render();}
+/* waits for the portal to finish a save. true when done, false when it is still working */
+async function gfWait(X,ref){for(const s of GF.wait){await gfSleep(GF.prac?(GF.quick?1:700):s*1000);const r=await X.do("status",{ref});if(r.st==="P")return true;if(r.st==="PE"||r.st==="ER"){X.put({st:"check",ref:"",bad:gfReport(r.report)});throw new GfStop({error:"portal",say:"Some entries were not accepted. They are listed below."});}}return false;}
+function gfReport(rep){const out=[];const docs=o=>{const d=[];JSON.stringify(o,(k,v)=>{if((k==="inum"||k==="nt_num")&&v)d.push(String(v));return v;});return[...new Set(d)];};const go_=o=>{if(!o||typeof o!=="object")return;if(o.error_msg||o.error_message)out.push({m:String(o.error_msg||o.error_message).replace(/\s+/g," ").trim(),d:docs(o).slice(0,8)});else Object.values(o).forEach(go_);};go_(rep);return out.slice(0,40);}
+async function gfAfter(X,act){ /* the portal has finished "act"; go on to the next thing */
+  const J=gfJob();
+  if(act==="reset"){X.say("Sending the figures again…");return gfSendNow(X);}
+  if(GF.ret==="GSTR-1"&&act==="save"){X.say("Asking the portal to prepare the return…");const p=await X.do("proceed",{nil:!!J.nil});X.put({act:"proceed",ref:p.ref});if(!await gfWait(X,p.ref))throw new GfStop({error:"slow"});return gfAfter(X,"proceed");}
+  if(GF.ret==="GSTR-1"){if(J.nil){X.put({st:"approve",act:"",ref:""});return;}X.say("Reading back what the portal has…");const s=await X.do("summary",{});X.put({st:"compare",act:"",ref:"",sum:s.sum,sec:s.sec.filter(x=>["B2B","B2CL","B2CS","EXP","CDNR","CDNUR"].includes(x.sec_nm)).map(x=>({sec_nm:x.sec_nm,ttl_rec:x.ttl_rec,ttl_tax:x.ttl_tax}))});return;}
+  X.put({st:"pay",act:"",ref:""});await gfLoadPay(X);}
+async function gfLoadPay(X){X.say("Reading what is payable and your balances…");const d=await X.do("details",{});if(gfPaid(d.ret)){X.put({st:"approve"});return;}const b=await X.do("balance",{});const p=gfPlan(d.ret,b.bal);if(!p||p.odd)throw new GfStop({error:"portal",say:p?"This return has cess or an adjustment that AMS does not pay yet. Pay and file it on the portal.":"The portal did not give the amounts to pay. Try again in a minute."});GF.pay={key:gfKey(),biz:reg.current,p};if(!p.total)X.put({st:"approve",paid:{credit:0,cash:0}});}
+async function gfSendNow(X){const nil=GF.ret==="GSTR-1"?gf1Nil(GF.month):gf3Nil(GF.month);const body=gfBody(),mark=gfMark(body);
+  if(nil&&GF.ret==="GSTR-3B"){X.put({st:"approve",nil:true,mark,bad:null});return;}
+  if(nil){X.put({st:"sending",nil:true,mark,bad:null,act:"save"});return gfAfter(X,"save");}
+  X.say("Sending the figures to the GST portal…");const s=await X.do("save",{body});X.put({st:"sending",nil:false,mark,act:"save",ref:s.ref,bad:null});X.say("The portal is checking the figures. This can take a minute or two…");if(!await gfWait(X,s.ref))throw new GfStop({error:"slow"});return gfAfter(X,"save");}
+async function gfTrack(X){const t=await X.do("track",{});if(!t.filed){X.put({looked:Date.now()});return false;}const on=(t.on.match(/^(\d\d)[-\/](\d\d)[-\/](\d{4})/)||[]);const date=on.length?`${on[3]}-${on[2]}-${on[1]}`:today();
+  if(gfReal()&&!gfFiled(GF.ret,GF.month)){db.filings.push({type:GF.ret,period:GF.month,date,arn:t.arn,mode:"online"});logAct(GF.ret+" filed online",`${GF.month} · ARN ${t.arn}`);}X.put({st:"done",arn:t.arn,date});return true;}
+GF_WHY.slow="<b>The portal is still working on it.</b> Nothing is lost. Wait a few minutes, then press Check again.";
+GF_WHY.unsure="<b>No answer came back, so AMS cannot say if it went through.</b> Do not do it again. Press Check with the portal.";
+
+/* ---- the screen ---- */
+function gfBanner(){const m=gfMode();if(m==="practice")return `<div class="note warn"><b>Practice run. Nothing is sent to the GST portal and nothing is filed.</b> The figures come from your books; the portal's answers are pretend. <button class="link" onclick="App.gfPractice(false)">Stop practising</button></div>`;
+  if(m==="test")return `<div class="note warn"><b>Test connection. Nothing reaches the real GST portal.</b> Returns finished here are not marked as filed.</div>`;
+  if(m==="live")return "";
+  if(m==="offline")return `<div class="note warn"><b>The filing service could not be reached.</b> Check the internet, then <button class="link" onclick="App.gfRetry()">try again</button>. You can also <button class="link" onclick="App.gfPractice(true)">do a practice run</button>; nothing is sent or filed.</div>`;
+  return `<div class="card" style="display:flex;flex-direction:column;gap:12px"><h2>Filing from AMS is not switched on yet</h2><p style="margin:0">${m==="claude"?"AMS inside Claude cannot reach the GST portal. Filing will work on the website, ams.igri.in.":"IGRI has still to connect its filing partner. Until then, download the GSTR-1 file under Monthly returns and file on the GST portal."}</p><p style="margin:0">You can go through every step now as a practice run. Nothing is sent and nothing is filed.</p><div><button class="btn pri" onclick="App.gfPractice(true)">Start a practice run</button></div></div>`;}
+function gfSteps(st,pass){const three=GF.ret==="GSTR-3B",nil=gfJob().nil;const S=three?["Check the figures","Connect with OTP","Send to the portal",...(nil?[]:["Pay the tax"]),"Approve with OTP"]:["Check the figures","Connect with OTP","Send and compare","Approve with OTP"];
+  const last=S.length-1;const at={check:GF.open[reg.current+gfKey()]?(pass?2:1):0,sending:2,compare:2,pay:3,paying:3,approve:last,filing:last,done:S.length}[st];
+  return `<div class="steps">${S.map((t,i)=>`<div class="step ${i<at?"done":i===at?"now":""}" ${i===at?'aria-current="step"':""}><small>${i<at?"Done":i===at?"Now":"Step "+(i+1)}</small>${t}</div>`).join("")}</div>`;}
+const gfRow=(l,v,b)=>`<div class="sumrow${b?" b":""}"><span>${l}</span><span>${v}</span></div>`;
+function gfFigures(){const m=GF.month;if(GF.ret==="GSTR-1"){const g=gstr1(m),s=g.summary;const L=[["Invoices to businesses",s.b2b],["Large invoices to consumers, other states",s.b2cl],["Other sales to consumers",s.b2cs],["Exports",s.exp],["Nil-rated and exempt",s.nil],["Credit and debit notes",s.cdn]].filter(x=>x[1].n);
+    if(gf1Nil(m))return `<p style="margin:0">There are no sales, notes or advances in ${monthLabel(m)}, so this will be a <b>nil return</b>.</p>`;
+    return `<div style="overflow-x:auto"><table class="t"><thead><tr><th>What</th><th class="n">Documents</th><th class="n">Taxable</th><th class="n">Tax</th></tr></thead><tbody>${L.map(([l,x])=>`<tr><td>${l}</td><td class="n">${x.n}</td><td class="n">${money(x.tx)}</td><td class="n">${money(x.tax)}</td></tr>`).join("")}${g.adv.at.length||g.adv.pd.length?`<tr><td>Advances, less those used</td><td class="n"></td><td class="n">${money(g.adv.net.tx)}</td><td class="n">${money(g.adv.net.i+g.adv.net.c+g.adv.net.s)}</td></tr>`:""}</tbody></table></div>`;}
+  const g=gstr3b(m);if(gf3Nil(m))return `<p style="margin:0">There are no sales, purchases or tax in ${monthLabel(m)}, so this will be a <b>nil return</b>.</p>`;
+  const K=(l,o)=>`<tr><td>${l}</td><td class="n">${money(o.i)}</td><td class="n">${money(o.c)}</td><td class="n">${money(o.s)}</td><td class="n">${money(gfSum(o))}</td></tr>`;const I=gfInterest(m),J=gfJob(),v=J.intr||I;
+  const t2=db.gst2b&&db.gst2b[m];
+  return `<div style="overflow-x:auto"><table class="t"><thead><tr><th></th><th class="n">IGST</th><th class="n">CGST</th><th class="n">SGST</th><th class="n">Total</th></tr></thead><tbody>${K("Tax on sales",g.L)}${gfSum(g.RC)?K("Reverse charge, always paid in cash",g.RC):""}${K("Input tax credit claimed",g.C)}</tbody><tfoot>${K("To pay in cash, by your books",g.cash)}</tfoot></table></div>
+<p class="sub" style="margin:0">The credit already lying in your GST account can bring the cash down. You see the final split before paying.</p>
+${gfSum(g.C)>0?`<div class="note ${t2?"":"warn"}">${t2?`GSTR-2B of ${monthLabel(m)} has been matched with your bills.`:`<b>GSTR-2B of ${monthLabel(m)} is not matched yet.</b> Credit that is not in GSTR-2B should not be claimed.`} <button class="link" onclick="ui.m2b='${m}';ui.gstTab='2b';render()">${t2?"See the matching":"Match it now"}</button></div>`:""}
+${I?`<div class="note warn"><b>This return is ${plural(I.late,"day")} late.</b> The portal adds the late fee. AMS worked out the interest at 18% a year on the cash part; check it with your CA and correct it here if needed.</div><div class="f">${[["i","IGST"],["c","CGST"],["s","SGST"]].map(([k,l])=>`<div><label for="gf-int-${k}">Interest, ${l} (₹)</label><input id="gf-int-${k}" type="number" min="0" step="1" value="${v[k]}"></div>`).join("")}</div>`:""}`;}
+function gfCard(){const J=gfJob(),m=GF.month,name=`${GF.ret} for ${monthLabel(m)}`,pass=gfPass(),dis=GF.busy?"disabled":"";const C=(t,b)=>`<div class="card" style="display:flex;flex-direction:column;gap:14px"><h2>${t}</h2>${b}</div>`;const B=(l,a,p)=>`<button class="btn ${p?"pri":""}" ${dis} onclick="${a}">${l}</button>`,R=(...x)=>`<div class="row">${x.join("")}</div>`;
+  if(J.st==="done")return gfReal()?C(name+" is filed",`<div class="note ok"><b>Filed on ${fmtDate(J.date)}.</b> ARN ${h(J.arn)}. AMS has marked it as filed.</div>`+R(GF.ret==="GSTR-1"?B("Go on to GSTR-3B","App.gfPick('GSTR-3B')",1):"",`<button class="btn" onclick="ui.gstTab='month';ui.gstMonth='${m}';render()">Monthly returns</button>`))
+    :C(gfMode()==="test"?"Test finished":"Practice finished",`<div class="note warn"><b>Nothing was filed.</b> ${name} is still waiting in your books. ${gfMode()==="test"?"This went only to the test system.":"This is how it will look when filing is switched on: AMS shows the ARN here and marks the month as filed."}</div>`+R(GF.ret==="GSTR-1"?B("Try GSTR-3B","App.gfPick('GSTR-3B')",1):"",B("Start again","App.gfAgain()")));
+  if(J.st==="check"&&!GF.open[reg.current+gfKey()]){const S=gfStops();return (J.bad&&J.bad.length?C("The portal did not accept these",`<table class="t"><thead><tr><th>Document</th><th>What the portal says</th></tr></thead><tbody>${J.bad.map(x=>`<tr><td>${x.d.map(h).join(", ")||"—"}</td><td>${h(x.m)}</td></tr>`).join("")}</tbody></table>`):"")
+      +C("Check the figures",gfFigures()+(S.length?`<div class="note warn"><b>Put these right first:</b><br>${S.slice(0,12).map(h).join("<br>")}</div>`:"")+R(`<button class="btn pri" ${S.length||GF.busy?"disabled":""} onclick="App.gfChecked()">These figures are right</button>`,`<button class="btn" onclick="ui.gstTab='month';ui.gstMonth='${m}';render()">See the full working</button>`));}
+  if(["check","sending","compare","pay","paying","approve","filing"].includes(J.st)&&!pass)return C("Connect to the GST portal",GF.otp===db.biz.gstin+gfMode()?
+      `<p style="margin:0">The GST portal has sent an OTP to the mobile number and email registered for ${h(db.biz.gstin)}.${GF.prac?" <b>In this practice run, type any 6 digits.</b>":""}</p><div class="f"><div><label for="gf-otp">OTP from the GST portal</label><input id="gf-otp" inputmode="numeric" maxlength="8" autocomplete="one-time-code"></div></div>`+R(B("Connect","App.gfVerify()",1),B("Send a new OTP","App.gfOtpBack()"))
+      :`<div class="note ok"><b>AMS never asks for your GST portal password.</b> The OTP lets AMS send this return and read your balances for up to 6 hours. It cannot file anything without a second OTP.</div>
+<details><summary style="cursor:pointer;font-weight:600">First time? Allow this once on the GST portal</summary><ol style="margin:8px 0 0;padding-left:20px;line-height:1.7"><li>Sign in at <a href="https://www.gst.gov.in" target="_blank" rel="noopener">gst.gov.in</a>.</li><li>Open <b>View Profile</b>, then <b>Manage API Access</b>.</li><li>Set <b>Enable API Request</b> to <b>Yes</b> and the duration to <b>30 days</b>, then confirm.</li></ol><p class="sub" style="margin:6px 0 0">Do this again when the 30 days are over.</p></details>
+<div class="f"><div><label for="gf-user">GST portal username (not the password)</label><input id="gf-user" value="${h(db.gstUser||"")}" autocomplete="off"></div><div><label for="gf-gstin">GSTIN</label><input id="gf-gstin" value="${h(db.biz.gstin)}" disabled></div></div>`+R(B("Send OTP","App.gfOtp()",1),J.st==="check"?B("Back to the figures","App.gfBack()"):""));
+  if(J.st==="check")return C("Send to the GST portal",`<p style="margin:0">AMS sends the figures of ${name} and waits while the portal checks them. <b>This does not file the return.</b> You can still change the figures and send them again.</p>`+R(B("Send the figures","App.gfSend()",1),B("Back to the figures","App.gfBack()")));
+  if(J.st==="sending")return C("The portal is checking the figures",`<p style="margin:0">Sent. The portal usually takes a minute or two, sometimes longer.</p>`+R(B("Check again","App.gfResume()",1),B("Start again","App.gfAgain()")));
+  const moved=J.mark&&J.mark!==gfMark(gfBody(J));const mv=moved?`<div class="note warn"><b>Your books changed after the figures were sent.</b> ${["approve","filing","paying"].includes(J.st)&&GF.ret==="GSTR-3B"&&!J.nil?"The tax is already paid on the figures you sent, so correct the difference in next month's return.":"Send them again so the return matches your books."}</div>`:"";
+  if(J.st==="compare"){const T=gfCompare(J.sec||[]),bad=T.some(r=>!r.ok);const c=(v,f)=>v===null?"—":f(v);
+    return C("Compare with the portal's copy",mv+`<div style="overflow-x:auto"><table class="t"><thead><tr><th>What</th><th class="n">In AMS</th><th class="n">On the portal</th><th></th></tr></thead><tbody>${T.map(r=>`<tr><td>${r.l}</td><td class="n">${[c(r.n,x=>x+""),c(r.tx,money)].filter(x=>x!=="—").join(" · ")}</td><td class="n">${[c(r.pn,x=>x+""),c(r.ptx,money)].filter(x=>x!=="—").join(" · ")}</td><td>${r.ok?'<span class="chip c-ok">Same</span>':'<span class="chip c-bad">Different</span>'}</td></tr>`).join("")}</tbody></table></div>
+${moved?"":bad?`<div class="note warn"><b>The portal has something different.</b> It may hold older entries for this month. Clear the portal's copy and send again. Clearing removes everything saved there for ${monthLabel(m)}, including entries made outside AMS.</div>`:`<div class="note ok">The portal has the same figures as your books.</div>`}`+R(`<button class="btn ${bad||moved?"":"pri"}" ${bad||moved||GF.busy?"disabled":""} onclick="App.gfCompared()">Go on to approve</button>`,bad&&!moved?B("Clear and send again","App.gfClear()",1):"",moved?B("Send again","App.gfSend()",1):"",B("Back to the figures","App.gfAgain()")));}
+  if(J.st==="pay"){const P=GF.pay&&GF.pay.key===gfKey()&&GF.pay.biz===reg.current?GF.pay.p:null;if(!P)return C("Pay the tax",`<p style="margin:0">The portal has accepted the figures. AMS now reads the amount to pay and your balances.</p>`+R(B("Show what to pay","App.gfPayLoad()",1)));
+    const heads=[["i","IGST"],["c","CGST"],["s","SGST"]];const used={i:r2(P.u.ii+P.u.ic+P.u.is),c:r2(P.u.cc+P.u.ci),s:r2(P.u.ss+P.u.si)};
+    return C("Pay the tax",mv+gfRow("Tax, by the portal",money(gfSum(P.L)+gfSum(P.RC)))+(P.interest?gfRow("Interest",money(P.interest)):"")+(P.fee?gfRow("Late fee",money(P.fee)):"")+gfRow("Paid with your input tax credit",money(P.credit))+`<div class="sub">${heads.map(([k,l])=>`${l} credit ${money0(used[k])}`).join(" · ")}</div>`+gfRow("Paid from your cash ledger",money(P.cash),1)+`<div class="sub">${heads.map(([k,l])=>`${l} ${money0(P.need[k].tx+P.need[k].intr+P.need[k].fee)}`).join(" · ")}</div>`
+      +(P.short.length?`<div class="note warn"><b>Put ${money0(P.short.reduce((a,x)=>a+x.add,0))} into your cash ledger first.</b><br>${P.short.map(x=>`${x.head} ${x.what}: ${money0(x.add)}`).join("<br>")}<br>On the GST portal open Services, Payments, Create Challan, use these amounts under the same heads, and pay. Then come back here.</div>`+R(`<a class="btn pri" href="https://www.gst.gov.in" target="_blank" rel="noopener">Open the GST portal</a>`,B(GF.prac?"Pretend it is paid, check again":"I have paid, check again","App.gfPaidIn()"),moved?B("Send again","App.gfAgain()"):"")
+      :`<div class="note">Paying uses the credit and cash in your GST account. <b>It locks the figures and cannot be undone.</b></div>`+R(`<button class="btn pri" ${moved||GF.busy?"disabled":""} onclick="App.gfPayAsk()">Pay ${money0(P.total)}</button>`,B("Change the figures","App.gfAgain()"))));}
+  if(J.st==="paying")return C("Was the tax paid?",`<div class="note warn"><b>AMS did not hear back after sending the payment.</b> It may have gone through, so do not pay again. AMS can ask the portal.</div>`+R(B("Check with the portal","App.gfPaidCheck()",1)));
+  if(J.st==="filing"){const again=J.looked&&Date.now()-J.sentAt>15*60e3;return C(J.ack?"Waiting for the ARN":"Was the return filed?",`<div class="note ${J.ack?"ok":"warn"}">${J.ack?`<b>The portal has taken ${name}.</b> Its ARN is not listed yet. This can take some minutes.`:"<b>AMS did not hear back after sending your approval.</b> It may have been filed, so do not file it again. AMS can ask the portal."}</div>${J.looked?`<p class="sub" style="margin:0">Last checked at ${new Date(J.looked).toLocaleTimeString("en-IN",{hour:"numeric",minute:"2-digit"})}: not listed yet.</p>`:""}`+R(B("Check with the portal","App.gfTrack()",1),again&&!J.ack?B("It is not on the portal, approve again","App.gfReapprove()"):""));}
+  /* approve */
+  const pan=J.pan||db.gstPan||(db.biz.pan||"")[3]==="P"&&db.biz.pan||"";
+  return C("Approve and file",mv+(J.nil?`<p style="margin:0">${name} will be filed as a <b>nil return</b>.</p>`:GF.ret==="GSTR-3B"?`<p style="margin:0">The tax is paid. The last step files the return.</p>${gfInterest(m)?`<p class="sub" style="margin:0">Because this month is late, first look at "Tax Liability Breakup" on the portal's payment page and save it if it shows figures.</p>`:""}`:"")
+    +(J.otpSent?`<p style="margin:0">The GST portal has sent a new OTP to the authorised signatory.${GF.prac?" <b>In this practice run, type any 6 digits.</b>":""}</p><div class="f"><div><label for="gf-evc">OTP for filing</label><input id="gf-evc" inputmode="numeric" maxlength="8" autocomplete="one-time-code"></div></div><div class="note"><b>${GF.prac||!gfReal()?`This is where ${GF.ret} would be filed.`:`Pressing the button files ${name}. A filed return cannot be taken back.`}</b></div>`+R(`<button class="btn pri" ${moved&&(GF.ret==="GSTR-1"||J.nil)||GF.busy?"disabled":""} onclick="App.gfFile()">${GF.prac?"File (practice)":gfReal()?"File "+GF.ret+" now":"File (test)"}</button>`,B("Send a new OTP","App.gfEvc()"),GF.ret==="GSTR-1"||J.nil?B("Back to the figures","App.gfAgain()"):"")
+      :`<p style="margin:0">The portal sends one more OTP, this time to the person authorised to sign the return.</p><div class="f"><div><label for="gf-pan">PAN of the person who signs</label><input id="gf-pan" value="${h(pan)}" maxlength="10" autocapitalize="characters" autocomplete="off"></div></div>`+R(`<button class="btn pri" ${moved&&(GF.ret==="GSTR-1"||J.nil)||GF.busy?"disabled":""} onclick="App.gfEvc()">Send the OTP for filing</button>`,GF.ret==="GSTR-1"||J.nil?B("Back to the figures","App.gfAgain()"):"")));}
+function viewFile(){if(!GF.mode){GF.mode="asking";gfAskMode();}
+  const M=[];const t=today();let m=mkey(addDays(mkey(t)+"-01",-1));for(let i=0;i<12;i++){M.push(m);m=mkey(addDays(m+"-01",-1));}
+  if(ui.gstMonth&&!M.includes(ui.gstMonth)&&!GF.month)GF.month=M[0];if(!GF.month)GF.month=ui.gstMonth||M[0];if(!M.includes(GF.month))M.unshift(GF.month);
+  const F=gfFiled(GF.ret,GF.month),mode=gfMode(),J=gfJob();
+  const head=`<div class="top"><div><div class="sub">GSTIN ${h(db.biz.gstin)}</div><h1>File ${GF.ret} for ${monthLabel(GF.month)}</h1></div><div class="row"><div class="tabs">${["GSTR-1","GSTR-3B"].map(r=>`<button class="tab ${GF.ret===r?"on":""}" ${GF.busy?"disabled":""} onclick="App.gfPick('${r}')">${r}</button>`).join("")}</div><select class="inp" style="width:auto" aria-label="Month" ${GF.busy?"disabled":""} onchange="App.gfMonth(this.value)">${M.map(x=>`<option value="${x}" ${x===GF.month?"selected":""}>${monthLabel(x)}</option>`).join("")}</select></div></div>`;
+  if(db.biz.scheme==="composition")return head+`<div class="note warn">This business is under composition: GSTR-1 and 3B don't apply. Use the Composition tab.</div>`;
+  if(mode==="asking")return head+`<div class="note">Looking up the filing service…</div>`;
+  if(F&&!GF.prac)return head+`<div class="card" style="display:flex;flex-direction:column;gap:14px"><h2>Already filed</h2><p style="margin:0">${GF.ret} for ${monthLabel(GF.month)} was filed on ${fmtDate(F.date)}. ARN ${h(F.arn)}.</p>${GF.ret==="GSTR-1"&&!gfFiled("GSTR-3B",GF.month)?`<div><button class="btn pri" onclick="App.gfPick('GSTR-3B')">Go on to GSTR-3B</button></div>`:""}</div>`;
+  if(!gfReach())return head+gfBanner();
+  const er=GF.err?`<div class="note warn" role="alert">${gfTell(GF.err)}</div>`:"",bz=GF.busy?`<div class="note" role="status"><b>${h(GF.busy)}</b></div>`:"";
+  return head+gfBanner()+gfSteps(J.st,!!gfPass())+er+bz+gfCard();}
+const gfVal=id=>(document.getElementById(id)?.value||"").trim();
+const GFILE_ACTIONS={
+  gfOpen(ret,m){GF.ret=ret;if(m)GF.month=m;GF.err=null;ui.gstTab="file";go("gst");},
+  gfPick(r){if(GF.busy)return;GF.ret=r;GF.err=null;render();window.scrollTo(0,0);},gfMonth(m){if(GF.busy)return;GF.month=m;GF.err=null;render();},
+  gfRetry(){GF.mode="";render();},
+  gfPractice(on){if(GF.busy)return;GF.prac=on;GF.mem={};GF.sim=null;GF.open={};GF.err=null;GF.otp="";GF.pay=null;render();},
+  gfAgain(){if(GF.busy)return;const J=gfJob();if(["paying","filing"].includes(J.st))return;gfPut({st:"check",ref:"",act:"",bad:null,otpSent:false});if(GF.prac&&GF.sim)GF.sim.paidIn=0;GF.open[reg.current+gfKey()]=false;GF.pay=null;GF.err=null;render();},
+  gfBack(){GF.open[reg.current+gfKey()]=false;GF.otp="";GF.err=null;render();},
+  gfChecked(){if(gfStops().length)return;if(GF.ret==="GSTR-3B"&&document.getElementById("gf-int-i")){const n=k=>Math.max(0,Math.round(+gfVal("gf-int-"+k)||0));gfPut({intr:{i:n("i"),c:n("c"),s:n("s")}});}GF.open[reg.current+gfKey()]=true;GF.err=null;render();},
+  gfOtp(){const u=gfVal("gf-user");if(!u)return toast("Enter your GST portal username");if(!GF.prac&&db.gstUser!==u){db.gstUser=u;save();}GF.user=u;gfRun("Asking the GST portal for an OTP…",async X=>{await X.ask("/file/connect",{gstin:db.biz.gstin,user:u});GF.otp=db.biz.gstin+gfMode();});},
+  gfOtpBack(){GF.otp="";GF.err=null;render();},
+  gfVerify(){const o=gfVal("gf-otp");if(!/^\d{4,8}$/.test(o))return toast("Enter the OTP as numbers");gfRun("Checking the OTP…",async X=>{const r=await X.ask("/file/connect",{gstin:db.biz.gstin,user:GF.user||db.gstUser,otp:o});gfPassSet(r);GF.otp="";});},
+  gfSend(){if(gfStops().length)return App.gfAgain();gfRun("Sending the figures to the GST portal…",gfSendNow);},
+  gfResume(){const J=gfJob();gfRun("Asking the portal…",async X=>{if(J.act==="save"&&J.nil)return gfAfter(X,"save");if(!await gfWait(X,J.ref))throw new GfStop({error:"slow"});return gfAfter(X,J.act);});},
+  gfClear(){ask(`Clear the portal's copy of GSTR-1 for ${monthLabel(GF.month)} and send again? Entries made there outside AMS are removed too.`,[],()=>gfRun("Clearing the portal's copy…",async X=>{const r=await X.do("reset",{});X.put({st:"sending",act:"reset",ref:r.ref});if(!await gfWait(X,r.ref))throw new GfStop({error:"slow"});return gfAfter(X,"reset");}),"Clear and send again");},
+  gfCompared(){const J=gfJob();if(J.st!=="compare"||gfCompare(J.sec||[]).some(r=>!r.ok))return;gfPut({st:"approve",otpSent:false});render();},
+  gfPayLoad(){gfRun("Reading your balances…",gfLoadPay);},
+  gfPaidIn(){if(GF.prac&&GF.sim)GF.sim.paidIn=1;App.gfPayLoad();},
+  gfPayAsk(){const P=GF.pay&&GF.pay.key===gfKey()&&GF.pay.biz===reg.current&&GF.pay.p;if(!P||P.short.length)return;ask(`Pay ${money0(P.total)} for GSTR-3B of ${monthLabel(GF.month)}: ${money0(P.credit)} from credit and ${money0(P.cash)} from cash? This locks the figures and cannot be undone.`,[],()=>App.gfPayNow(),GF.prac?"Pay (practice)":"Pay now");},
+  gfPayNow(){const P=GF.pay&&GF.pay.key===gfKey()&&GF.pay.biz===reg.current&&GF.pay.p;if(!P||P.short.length||gfJob().st!=="pay")return;gfRun("Paying from your credit and cash…",async X=>{if(!gfPass())throw new GfStop({error:"connect"});X.put({st:"paying"});GF.pay=null;
+    try{await X.do("offset",{body:P.body});}catch(e){if(e instanceof GfStop&&e.r&&e.r.error!=="unsure")X.put({st:"pay"});throw e;}
+    X.put({st:"approve",otpSent:false,paid:{credit:P.credit,cash:P.cash}});});},
+  gfPaidCheck(){gfRun("Asking the portal…",async X=>{const d=await X.do("details",{});X.put({st:gfPaid(d.ret)?"approve":"pay",otpSent:false});if(gfJob().st==="pay")await gfLoadPay(X);});},
+  gfEvc(){const J=gfJob(),p=(gfVal("gf-pan")||J.pan||"").toUpperCase();if(!/^[A-Z]{5}\d{4}[A-Z]$/.test(p))return toast("Enter the signatory's 10-character PAN");if(!GF.prac&&db.gstPan!==p)db.gstPan=p;gfRun("Asking the GST portal for the filing OTP…",async X=>{await X.do("otp",{pan:p});X.put({pan:p,otpSent:true});});},
+  gfFile(){const J=gfJob(),o=gfVal("gf-evc");if(J.st!=="approve"||!J.otpSent)return;if(!/^\d{4,8}$/.test(o))return toast("Enter the OTP as numbers");gfRun("Filing with the GST portal…",async X=>{if(!gfPass())throw new GfStop({error:"connect"});X.put({st:"filing",sentAt:Date.now(),looked:0,ack:""});let r;
+    try{r=await X.do("file",{pan:J.pan,otp:o,nil:!!J.nil,sum:J.sum||""});}catch(e){if(e instanceof GfStop&&e.r&&e.r.error!=="unsure")X.put(e.r.error==="changed"?{st:"check"}:{st:"approve"});throw e;}
+    X.put({ack:r.ack||"yes",otpSent:false});X.say("Filed. Asking the portal for the ARN…");for(const s of[2,8,15]){if(await gfTrack(X))return;await gfSleep(GF.quick?1:s*1000);}});},
+  gfTrack(){gfRun("Asking the portal…",async X=>{await gfTrack(X);});},
+  gfReapprove(){const J=gfJob();if(J.st!=="filing"||J.ack||!J.looked||Date.now()-J.sentAt<15*60e3)return;gfPut({st:"approve",otpSent:false});render();}
+};
+
 /* ---------- GSTR-2B matching from the file downloaded on the GST portal (JSON or Excel) ---------- */
 const TWOB_ST={ok:["Matches","c-ok"],diff:["Amount differs","c-bad"],num:["Bill number differs","c-warn"],none:["Not in your books","c-warn"],skip:["Left out","c-mute"]};
 const billKey=s=>String(s||"").toUpperCase().replace(/(^|\D)0+(?=\d)/g,"$1").replace(/[^A-Z0-9]/g,"");
@@ -4132,9 +4354,9 @@ ${(d.files||[]).length||type==="bill"?`<div class="noprint" style="margin:10px 0
     postLine(l,s);modal("");toast("Posted");render();},
   ignore(id){const l=db.bankLines.find(x=>x.id===id);l.status="ignored";save();modal("");render();},
   dlGstr1(){const g=gstr1(ui.gstMonth);dl(`GSTR1_${db.biz.gstin}_${g.json.fp}.json`,JSON.stringify(g.json,null,1));toast("JSON downloaded: upload it on the GST portal under Prepare offline");},
-  fileOnline(what){modal(`<h2>File ${what} online</h2><div class="steps"><div class="step"><small>Step 1</small>Link GSTIN or PAN with OTP</div><div class="step"><small>Step 2</small>${what==="ITR"?"Review ITR-3":"Upload to portal"}</div><div class="step"><small>Step 3</small>${what==="ITR"?"File and e-verify":"File with EVC or DSC"}</div></div>
-<div class="note warn">The filing partner is not connected yet. Online filing switches on when IGRI signs with a ${what==="ITR"?"registered e-Return Intermediary":"GST Suvidha Provider"} (see Settings → Filing partners). Nothing has been sent to any portal.</div>
-<div class="row">${what==="GSTR-1"?`<button class="btn pri" onclick="modal('');App.dlGstr1()">Download JSON instead</button>`:""}<button class="btn" onclick="App.markFiled('${what}')">I filed it on the portal myself</button><button class="btn" onclick="modal('')">Close</button></div>`);},
+  fileOnline(what){if(what!=="ITR")return App.gfOpen(what,ui.gstMonth);modal(`<h2>File ITR online</h2><div class="steps"><div class="step"><small>Step 1</small>Link PAN with OTP</div><div class="step"><small>Step 2</small>Review ITR-3</div><div class="step"><small>Step 3</small>File and e-verify</div></div>
+<div class="note warn">The filing partner is not connected yet. Online filing switches on when IGRI signs with a registered e-Return Intermediary (see Settings → Filing partners). Nothing has been sent to any portal.</div>
+<div class="row"><button class="btn" onclick="App.markFiled('ITR')">I filed it on the portal myself</button><button class="btn" onclick="modal('')">Close</button></div>`);},
   markFiled(what){ask(`Mark ${what} as filed`,[{id:"arn",label:"Acknowledgement or ARN number from the portal"}],v=>{if(!v.arn.trim())return toast("Enter the ARN");db.filings.push({type:what,period:ui.gstMonth,date:today(),arn:v.arn.trim(),mode:"manual"});save();toast(what+" marked filed");render();},"Mark filed");},
   advanceDlg(){ask("Record advance tax paid",[{id:"d",label:"Date paid",type:"date",value:today()},{id:"a",label:"Amount paid (₹)",type:"number"}],v=>{if(!(+v.a>0))return toast("Enter the amount");db.itr.advance.push({date:v.d,amount:+v.a});save();render();},"Save");},
   dlLedger(id){const p=party(id);const rows=[["Date","Particulars","Debit","Credit"]];db.invoices.filter(x=>x.partyId===id).forEach(x=>rows.push([x.date,"Invoice "+x.no,calc(x).total,""]));db.receipts.filter(x=>x.partyId===id).forEach(x=>{rows.push([x.date,"Receipt "+x.no,"",x.amount]);if(+x.tds)rows.push([x.date,"TDS deducted","",x.tds]);if(+x.fxd)rows.push([x.date,"Exchange difference",x.fxd>0?x.fxd:"",x.fxd<0?-x.fxd:""]);});db.bills.filter(x=>x.partyId===id).forEach(x=>rows.push([x.date,"Bill "+x.no,"",calc(x).total]));db.payments.filter(x=>x.partyId===id).forEach(x=>rows.push([x.date,"Payment "+x.no,r2(+x.amount+(+x.tds||0)-(+x.fxd||0)),""]));
@@ -4147,7 +4369,7 @@ ${(d.files||[]).length||type==="bill"?`<div class="noprint" style="margin:10px 0
     if(!d.biz||!Array.isArray(d.invoices))throw 0;db=fixDb(d);save();toast("Backup restored");render();}catch(e){toast("That file is not an IGRI AMS backup");}};rd.readAsText(f);}
 };
 window.addEventListener("hashchange",()=>{const[r,a]=location.hash.slice(1).split("/");if(r&&r!==route){route=r;arg=a||null;render();}});
-Object.assign(App,PROFILE_ACTIONS,EXTRA_ACTIONS,DATA_ACTIONS,SEC_ACTIONS,REC_ACTIONS,ACC_ACTIONS,B2_ACTIONS,INV_ACTIONS,REP_ACTIONS,B4_ACTIONS,IMP_ACTIONS,B5_ACTIONS,B6_ACTIONS,OFFICE_ACTIONS,FEATURE_ACTIONS,YEAR_ACTIONS,ADV_ACTIONS,BACKUP_ACTIONS,FILE_ACTIONS,EXP_ACTIONS,REPEAT_ACTIONS,TWOB_ACTIONS,BANK_ACTIONS,STAGE_ACTIONS,FX_ACTIONS,SEND_ACTIONS);guardApp();
+Object.assign(App,PROFILE_ACTIONS,EXTRA_ACTIONS,DATA_ACTIONS,SEC_ACTIONS,REC_ACTIONS,ACC_ACTIONS,B2_ACTIONS,INV_ACTIONS,REP_ACTIONS,B4_ACTIONS,IMP_ACTIONS,B5_ACTIONS,B6_ACTIONS,OFFICE_ACTIONS,FEATURE_ACTIONS,YEAR_ACTIONS,ADV_ACTIONS,BACKUP_ACTIONS,FILE_ACTIONS,EXP_ACTIONS,REPEAT_ACTIONS,TWOB_ACTIONS,BANK_ACTIONS,STAGE_ACTIONS,FX_ACTIONS,SEND_ACTIONS,GFILE_ACTIONS);guardApp();
 window.AMS_RELOAD=window.AMS_RELOAD||(()=>{bookRev++;reg=readReg();db=load();if(db.demoGstins)seedDemoDir();render();});
 window.AMS_NOTICE=m=>modal(`<h2>Please note</h2><p>${h(m)}</p><div class="row"><button class="btn pri" onclick="modal('')">OK</button></div>`);
 (async function init(){if(window.AMS_BOOT){await window.AMS_BOOT();reg=readReg();db=load();}if(db.demoGstins)seedDemoDir();{const m=runRecurring();if(m)setTimeout(()=>toast(m+" recurring invoice(s) made for dates that came due"),600);}const[r,a]=location.hash.slice(1).split("/");if(r){route=r;arg=a||null;}render();bkInit();})();
