@@ -8,14 +8,15 @@
 
    Settings (environment variables): filing stays off until both keys are set.
      SANDBOX_KEY, SANDBOX_SECRET   from the Sandbox console
-     SANDBOX_MODE                  test (default; nothing reaches the GST portal) or live
+     SANDBOX_MODE                  test (default; Sandbox's own sample answers, nothing reaches the GST portal),
+                                   check (the real GST portal, but paying and filing are refused here) or live
      FILING_MONTH                  most Sandbox calls in a month (default 950, just under the 1,000 of the first plan) */
 "use strict";
 const crypto=require("crypto");
 module.exports=({Say,valid,usage,saveUsage,env:E})=>{
-const KEY=(E.SANDBOX_KEY||"").trim(),SECRET=(E.SANDBOX_SECRET||"").trim(),LIVE=E.SANDBOX_MODE==="live",MONTH=parseInt(E.FILING_MONTH,10)>=0?parseInt(E.FILING_MONTH,10):950;
+const KEY=(E.SANDBOX_KEY||"").trim(),SECRET=(E.SANDBOX_SECRET||"").trim(),CHECK=E.SANDBOX_MODE==="check",LIVE=E.SANDBOX_MODE==="live"||CHECK,MONTH=parseInt(E.FILING_MONTH,10)>=0?parseInt(E.FILING_MONTH,10):950;
 const BASE=(E.TEST_SANDBOX||(LIVE?"https://api.sandbox.co.in":"https://test-api.sandbox.co.in")),TP="/gst/compliance/tax-payer";
-const mode=()=>!KEY||!SECRET?"off":LIVE?"live":"test";
+const mode=()=>!KEY||!SECRET?"off":CHECK?"check":LIVE?"live":"test";
 const HOUR=3600e3,REFRESH_BEFORE=2*HOUR;
 /* An error from the GST portal keeps its own words; the browser shows them. */
 const portal=(cd,msg)=>{const e=new Say(422,"portal");e.cd=String(cd||"").slice(0,40);e.say=String(msg||"").replace(/\s+/g," ").trim().slice(0,600);return e;};
@@ -77,6 +78,6 @@ async function step(b,email){
       else body=fileBody3b((await go("GET",P,tok)).data||{});
       const d=await go("POST",P+"/file?pan="+b.pan+"&otp="+b.otp,tok,body,true);return{ack:String(d.data&&d.data.ack_num||"")};},
     track:async()=>{const l=((await go("GET",G+"/track?return_type="+name,tok)).data||{}).EFiledlist||[];const x=l.find(z=>z.ret_prd===per&&String(z.rtntype).replace(/[^A-Z0-9]/gi,"").toUpperCase()===track&&z.status==="Filed");return x?{filed:true,arn:String(x.arn||""),on:String(x.dof||"")}:{filed:false};}};
-  need(Object.hasOwn(OPS,b.op));
+  need(Object.hasOwn(OPS,b.op));if(CHECK&&["offset","otp","file"].includes(b.op))throw new Say(403,"locked");
   try{return{...out,...await OPS[b.op]()};}catch(e){if(out.pass&&e instanceof Say)e.more=out;throw e;}}
 return{mode,connect,step};};
